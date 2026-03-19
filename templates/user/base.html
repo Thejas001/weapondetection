@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}User Panel{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="min-h-screen flex">
+    <aside class="w-64 bg-gray-900 border-r border-gray-800 p-5 hidden md:flex md:flex-col">
+        <div class="mb-8">
+            <h2 class="text-lg font-bold">User Panel</h2>
+            <p class="text-xs text-gray-400 mt-1">{{ username }} ({{ role }})</p>
+        </div>
+
+        <nav class="flex flex-col gap-2 text-sm">
+            <a href="{{ url_for('user_dashboard') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'dashboard' else 'bg-gray-800 hover:bg-gray-700' }}">Dashboard</a>
+            <a href="{{ url_for('user_image') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'image' else 'bg-gray-800 hover:bg-gray-700' }}">Image</a>
+            <a href="{{ url_for('user_video') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'video' else 'bg-gray-800 hover:bg-gray-700' }}">Video</a>
+            <a href="{{ url_for('user_live') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'live' else 'bg-gray-800 hover:bg-gray-700' }}">Live</a>
+            <a href="{{ url_for('user_alerts') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'chart' else 'bg-gray-800 hover:bg-gray-700' }}">Chart</a>
+            <a href="{{ url_for('user_history') }}" class="px-3 py-2 rounded {{ 'bg-blue-600 text-white' if active_page == 'history' else 'bg-gray-800 hover:bg-gray-700' }}">History</a>
+        </nav>
+
+        <a href="{{ url_for('user_logout') }}" class="mt-auto px-3 py-2 rounded bg-gray-800 hover:bg-gray-700 text-sm">Logout</a>
+    </aside>
+
+    <main class="flex-1 {% block main_classes %}p-6{% endblock %}">
+        {% block mobile_header %}
+        <div class="mb-6 md:hidden">
+            <h1 class="text-2xl font-bold">{% block mobile_title %}User Dashboard{% endblock %}</h1>
+            <p class="text-sm text-gray-400">Welcome, {{ username }} ({{ role }})</p>
+        </div>
+        {% endblock %}
+        {% block content %}{% endblock %}
+    </main>
+</div>
+</body>
+</html>

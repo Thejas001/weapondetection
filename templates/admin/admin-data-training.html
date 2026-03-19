@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - Data Training</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#0b0f19] text-gray-100 min-h-screen">
+<div class="min-h-screen flex">
+    <aside class="w-64 bg-[#0b0f19] border-r border-[#1f2937] hidden md:flex md:flex-col">
+        <div class="h-16 flex items-center px-6 border-b border-[#1f2937]">
+            <h1 class="text-sm font-bold">SentinelAI Admin</h1>
+        </div>
+        <nav class="p-4 space-y-2 text-sm">
+            <a href="{{ url_for('admin_dash') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Dashboard</a>
+            <a href="{{ url_for('admin_image') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Image Detection</a>
+            <a href="{{ url_for('admin_video') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Video Detection</a>
+            <a href="{{ url_for('admin_webcam') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Webcam Feed</a>
+            <a href="{{ url_for('admin_data_training') }}" class="block px-3 py-2 rounded bg-blue-600">Data Training</a>
+            <a href="{{ url_for('admin_users') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">User Management</a>
+            <a href="{{ url_for('admin_logout') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Logout</a>
+        </nav>
+    </aside>
+
+    <main class="flex-1 p-6">
+        <div class="max-w-7xl mx-auto">
+            <h2 class="text-2xl font-bold mb-1">Data Training</h2>
+            <p class="text-sm text-gray-400 mb-6">Upload training images to model/data/images/train and preview uploaded files.</p>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="mb-4 space-y-2">
+                        {% for category, message in messages %}
+                            <div class="text-sm rounded-md px-3 py-2 border {{ 'bg-green-500/10 border-green-500/30 text-green-300' if category == 'success' else 'bg-red-500/10 border-red-500/30 text-red-300' }}">{{ message }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <div class="bg-[#131823] border border-[#1f2937] rounded-xl p-5 mb-6">
+                <h3 class="text-lg font-semibold mb-3">Upload Training Image</h3>
+                <form method="post" enctype="multipart/form-data" class="flex flex-col sm:flex-row gap-3 sm:items-center">
+                    <input type="file" name="train_image" accept=".jpg,.jpeg,.png" class="block w-full text-sm text-gray-300 file:mr-3 file:px-3 file:py-2 file:rounded file:border-0 file:bg-blue-600 file:text-white hover:file:bg-blue-500">
+                    <button type="submit" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Upload</button>
+                </form>
+            </div>
+
+            <div class="bg-[#131823] border border-[#1f2937] rounded-xl p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-lg font-semibold">Training Images</h3>
+                    <span class="text-xs text-gray-400">Total: {{ image_files|length }}</span>
+                </div>
+
+                {% if image_files %}
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {% for image_name in image_files %}
+                    <div class="bg-[#0b0f19] border border-[#1f2937] rounded-lg overflow-hidden">
+                        <img src="{{ url_for('admin_training_image', filename=image_name) }}" alt="{{ image_name }}" class="w-full h-44 object-cover">
+                        <div class="p-3">
+                            <p class="text-xs text-gray-300 truncate" title="{{ image_name }}">{{ image_name }}</p>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                    <p class="text-sm text-gray-400">No training images uploaded yet.</p>
+                {% endif %}
+            </div>
+        </div>
+    </main>
+</div>
+</body>
+</html>

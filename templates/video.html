@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Detection</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+  <div class="max-w-5xl mx-auto p-6">
+    <div class="bg-gray-900 border border-gray-700 rounded-xl p-6">
+      <h1 class="text-2xl font-bold">Video Detection</h1>
+      <p class="text-sm text-gray-400 mt-1">Upload an MP4 video for YOLOv8 weapon detection.</p>
+
+      <form method="post" action="{{ url_for('predict_img') }}" enctype="multipart/form-data" onsubmit="return validateForm()" class="mt-6 space-y-4">
+        <input type="file" name="file" id="inputfile"
+               class="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200">
+        <button type="submit" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Upload</button>
+      </form>
+
+      {% if report_details %}
+      <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-4">
+        <h2 class="text-lg font-semibold mb-3">Video Detection Report</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+          <div><span class="text-gray-400">User:</span> {{ report_details.username }}</div>
+          <div><span class="text-gray-400">Role:</span> {{ report_details.role }}</div>
+          <div><span class="text-gray-400">Source:</span> {{ report_details.source_filename }}</div>
+          <div><span class="text-gray-400">Time:</span> {{ report_details.created_at }}</div>
+          <div><span class="text-gray-400">Status:</span> {{ report_details.status }}</div>
+          <div><span class="text-gray-400">Total Detections:</span> {{ report_details.detection_count }}</div>
+          <div><span class="text-gray-400">Frames Processed:</span> {{ report_details.frames_processed }}</div>
+          <div><span class="text-gray-400">Frames With Detections:</span> {{ report_details.frames_with_detections }}</div>
+        </div>
+
+        <div class="mt-4">
+          <p class="text-sm font-semibold mb-2">Detected Objects Summary</p>
+          {% if report_details.detections %}
+            <ul class="space-y-2">
+              {% for item in report_details.detections %}
+                <li class="text-sm bg-gray-900 border border-gray-800 rounded px-3 py-2">
+                  {{ loop.index }}. {{ item.class_name }} | Count: {{ item.count }} | Max Confidence: {{ item.max_confidence }}%
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="text-sm text-gray-400">No weapon objects detected.</p>
+          {% endif %}
+        </div>
+
+        {% if report_details.history_id %}
+        <a href="{{ url_for('download_user_report', history_id=report_details.history_id) }}"
+           class="inline-block mt-4 px-4 py-2 rounded bg-green-600 hover:bg-green-500 text-sm font-semibold">
+          Download PDF Report
+        </a>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <script>
+    function validateForm() {
+      var inputFile = document.getElementById('inputfile');
+      if (inputFile.files.length === 0) {
+        alert('Please Upload The Video');
+        return false;
+      }
+      var allowedTypes = ['video/mp4'];
+      if (allowedTypes.indexOf(inputFile.files[0].type) === -1) {
+        alert('Please upload a valid .mp4 video file');
+        return false;
+      }
+      return true;
+    }
+  </script>
+</body>
+</html>

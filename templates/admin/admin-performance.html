@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Performance</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+    <div class="max-w-7xl mx-auto p-6">
+        <div class="bg-gray-900 border border-gray-700 rounded-xl p-6">
+            <h1 class="text-2xl font-bold">User Performance Reports</h1>
+            <p class="text-sm text-gray-400 mt-1">Separate admin performance view with user-based report metrics.</p>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4 mt-6 mb-6">
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Users</p>
+                    <p class="text-2xl font-bold">{{ total_users }}</p>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Total Reports</p>
+                    <p class="text-2xl font-bold">{{ total_reports }}</p>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Total Detections</p>
+                    <p class="text-2xl font-bold">{{ total_detections }}</p>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Image Reports</p>
+                    <p class="text-2xl font-bold">{{ image_reports }}</p>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Video Reports</p>
+                    <p class="text-2xl font-bold">{{ video_reports }}</p>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded p-4">
+                    <p class="text-xs text-gray-400">Live Reports</p>
+                    <p class="text-2xl font-bold">{{ webcam_reports }}</p>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm border border-gray-800 rounded-lg overflow-hidden">
+                    <thead class="bg-gray-800 text-gray-200">
+                        <tr>
+                            <th class="text-left px-3 py-2">User</th>
+                            <th class="text-left px-3 py-2">Role</th>
+                            <th class="text-left px-3 py-2">Total Reports</th>
+                            <th class="text-left px-3 py-2">Image</th>
+                            <th class="text-left px-3 py-2">Video</th>
+                            <th class="text-left px-3 py-2">Live</th>
+                            <th class="text-left px-3 py-2">Detections</th>
+                            <th class="text-left px-3 py-2">Detected Reports</th>
+                            <th class="text-left px-3 py-2">Last Activity</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in performance_rows %}
+                        <tr class="border-t border-gray-800">
+                            <td class="px-3 py-2 font-medium">{{ row['username'] }}</td>
+                            <td class="px-3 py-2">{{ row['role'] }}</td>
+                            <td class="px-3 py-2">{{ row['total_reports'] }}</td>
+                            <td class="px-3 py-2">{{ row['image_reports'] }}</td>
+                            <td class="px-3 py-2">{{ row['video_reports'] }}</td>
+                            <td class="px-3 py-2">{{ row['webcam_reports'] }}</td>
+                            <td class="px-3 py-2">{{ row['total_detections'] }}</td>
+                            <td class="px-3 py-2">{{ row['detected_reports'] }}</td>
+                            <td class="px-3 py-2">{{ row['last_activity'] or '-' }}</td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="9" class="px-3 py-4 text-gray-400">No performance report data available yet.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="mt-6">
+                <a href="{{ url_for('admin_dash') }}" class="inline-block px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Back to Admin Dashboard</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

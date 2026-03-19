@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Login - SentinelAI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            bg: '#0b0f19',
+                            card: '#131823',
+                            border: '#1f2937'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-brand-bg text-gray-100 min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-brand-card border border-brand-border rounded-xl p-6 shadow-xl">
+        <h1 class="text-xl font-bold text-white mb-1">Admin Login</h1>
+        <p class="text-sm text-gray-400 mb-6">Sign in to access the admin dashboard.</p>
+
+        {% if error_message %}
+            <div class="text-sm rounded-md px-3 py-2 bg-red-500/10 border border-red-500/30 text-red-300 mb-4">{{ error_message }}</div>
+        {% endif %}
+
+        <form method="post" class="space-y-4" autocomplete="on">
+            <div>
+                <label class="block text-sm mb-1 text-gray-300">Username</label>
+                <input type="text" name="username" value="{{ admin_username }}" required class="w-full rounded-lg border border-gray-700 bg-brand-bg px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+            </div>
+            <div>
+                <label class="block text-sm mb-1 text-gray-300">Password</label>
+                <input type="password" name="password" placeholder="Enter password" required class="w-full rounded-lg border border-gray-700 bg-brand-bg px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+            </div>
+            <button type="submit" class="w-full rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold py-2.5 transition-colors">Login</button>
+            <a href="{{ url_for('index') }}" class="block w-full text-center rounded-lg border border-gray-700 hover:bg-gray-800 text-gray-200 text-sm font-semibold py-2.5 transition-colors">Back to Dashboard</a>
+
+        </form>
+
+        <p class="text-xs text-gray-500 mt-4">Default credentials: {{ admin_username }} / Admin123</p>
+    </div>
+</body>
+</html>

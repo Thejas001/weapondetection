@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Police Dashboard | Sentinel AI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
+  <style>
+    body { background-color: #0f172a; color: #e2e8f0; }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
+    .active-link { background: #2563eb; color: #ffffff; }
+    .muted { color: #94a3b8; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <div class="flex">
+    <aside class="w-72 min-h-screen panel m-4 p-4">
+      <div class="flex items-center gap-3 mb-8">
+        <div class="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center">
+          <i class="fas fa-shield-alt text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white">Sentinel AI</h1>
+          <p class="text-xs muted">Police Control Panel</p>
+        </div>
+      </div>
+
+      <nav class="space-y-2 text-sm">
+        <a href="{{ url_for('police_dash') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'dashboard' else '' }}">
+          <i class="fas fa-table-columns"></i><span>Dashboard</span>
+        </a>
+        <a href="{{ url_for('police_alerts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'alerts' else '' }}">
+          <i class="fas fa-triangle-exclamation"></i><span>Alerts</span>
+        </a>
+        <a href="{{ url_for('police_livecam') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'livecam' else '' }}">
+          <i class="fas fa-video"></i><span>Live Cam</span>
+        </a>
+        <a href="{{ url_for('police_reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'reports' else '' }}">
+          <i class="fas fa-file-lines"></i><span>Reports</span>
+        </a>
+        <a href="{{ url_for('police_history') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'history' else '' }}">
+          <i class="fas fa-clock-rotate-left"></i><span>History</span>
+        </a>
+      </nav>
+
+      <div class="mt-8 pt-6 border-t border-slate-700">
+        <a href="{{ url_for('user_logout') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 text-red-300">
+          <i class="fas fa-right-from-bracket"></i><span>Logout</span>
+        </a>
+      </div>
+    </aside>
+
+    <main class="flex-1 p-4 md:p-8">
+      <div class="flex items-center justify-between mb-6">
+        <div>
+          <h2 class="text-2xl md:text-3xl font-bold text-white">Police Dashboard</h2>
+          <p class="muted text-sm">Real-time weapon detection alerts and event history</p>
+        </div>
+      </div>
+
+      <section class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div class="panel p-5">
+          <p class="text-sm muted">Total Alerts</p>
+          <p class="text-3xl font-bold text-red-400 mt-2">{{ total_alerts }}</p>
+        </div>
+        <div class="panel p-5">
+          <p class="text-sm muted">Critical Alerts</p>
+          <p class="text-3xl font-bold text-orange-400 mt-2">{{ critical_alerts }}</p>
+        </div>
+        <div class="panel p-5">
+          <p class="text-sm muted">Monitoring Status</p>
+          <p class="text-2xl font-bold text-emerald-400 mt-2">ACTIVE</p>
+        </div>
+      </section>
+
+      <section class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div class="panel p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-semibold text-white">Recent Alerts</h3>
+            <span class="text-xs muted">Latest high-risk (&gt;80%)</span>
+          </div>
+          <div class="space-y-3 max-h-[460px] overflow-auto pr-1">
+            {% if alerts %}
+              {% for alert in alerts %}
+                <div class="rounded-lg bg-slate-800 border border-slate-700 p-3">
+                  <div class="flex items-center justify-between">
+                    <p class="font-semibold text-red-300">{{ alert.weapon_label }}</p>
+                    <span class="text-xs px-2 py-1 rounded bg-red-900/50 text-red-200">{{ alert.confidence_pct }}%</span>
+                  </div>
+                  <p class="text-sm text-slate-300 mt-1">User: {{ alert.username }}</p>
+                  <p class="text-sm muted mt-1">{{ alert.location }}</p>
+                  <p class="text-xs muted mt-1">{{ alert.timestamp }}</p>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p class="muted text-sm">No alerts available.</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="panel p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-semibold text-white">Recent Events</h3>
+            <span class="text-xs muted">Latest 20 events</span>
+          </div>
+          <div class="space-y-3 max-h-[460px] overflow-auto pr-1">
+            {% if events %}
+              {% for event in events %}
+                <div class="rounded-lg bg-slate-800 border border-slate-700 p-3">
+                  <div class="flex items-center justify-between">
+                    <p class="font-semibold text-blue-300">{{ event.weapon_label }}</p>
+                    <span class="text-xs px-2 py-1 rounded bg-blue-900/50 text-blue-200">{{ event.source_kind }}</span>
+                  </div>
+                  <p class="text-sm text-slate-300 mt-1">User: {{ event.username }}</p>
+                  <p class="text-sm muted mt-1">{{ event.location }}</p>
+                  <div class="flex items-center justify-between mt-1">
+                    <p class="text-xs muted">{{ event.timestamp }}</p>
+                    <p class="text-xs muted">{{ event.confidence_pct }}%</p>
+                  </div>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p class="muted text-sm">No events available.</p>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

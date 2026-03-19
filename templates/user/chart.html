@@ -1,0 +1,8 @@
+{% extends 'user/base.html' %}
+{% block title %}User Chart{% endblock %}
+{% block mobile_title %}Chart{% endblock %}
+{% block main_classes %}p-0{% endblock %}
+{% block mobile_header %}{% endblock %}
+{% block content %}
+<iframe src="{{ url_for('chart') }}" class="w-full h-screen border-0"></iframe>
+{% endblock %}

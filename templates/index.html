@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sentinel AI Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #020617;
+      --card: #0f172a;
+      --accent: #3b82f6;
+      --accent-purple: #7c3aed;
+      --glow: rgba(59, 130, 246, 0.35);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: rgba(59, 130, 246, 0.15);
+      --border-soft: rgba(148, 163, 184, 0.08);
+      --radius: 14px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'DM Sans', sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+
+    #particles { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 5vw;
+      height: 64px;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-logo {
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: 1.2rem;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .nav-logo .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      animation: pulse 2s infinite;
+    }
+
+    .nav-links { display: flex; align-items: center; gap: 1.4rem; }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .btn-nav {
+      padding: 0.45rem 1.1rem;
+      background: var(--accent);
+      color: #fff;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: box-shadow 0.25s, transform 0.2s;
+    }
+
+    .btn-nav:hover {
+      box-shadow: 0 0 20px var(--glow);
+      transform: translateY(-1px);
+      color: #fff;
+    }
+
+    #hero {
+      position: relative;
+      z-index: 1;
+      min-height: calc(100vh - 64px);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3rem;
+      align-items: center;
+      padding: 5.2rem 5vw 4rem;
+    }
+
+    .hero-glow {
+      position: absolute;
+      top: -80px;
+      left: -120px;
+      width: 600px;
+      height: 600px;
+      background: radial-gradient(circle, rgba(59, 130, 246, 0.13) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: rgba(59, 130, 246, 0.08);
+      border: 1px solid rgba(59, 130, 246, 0.25);
+      border-radius: 999px;
+      padding: 0.3rem 0.9rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--accent);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 1.5rem;
+    }
+
+    .hero-badge::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: pulse 1.8s infinite;
+    }
+
+    .hero-left h1 {
+      font-family: 'Syne', sans-serif;
+      font-size: clamp(2.2rem, 4.5vw, 3.5rem);
+      font-weight: 800;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      margin-bottom: 1.2rem;
+    }
+
+    .hero-left h1 span {
+      background: linear-gradient(135deg, #60a5fa, #a78bfa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-sub {
+      font-size: 1.03rem;
+      color: var(--muted);
+      max-width: 480px;
+      margin-bottom: 1.9rem;
+      line-height: 1.7;
+    }
+
+    .btn-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0.8rem 2rem;
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: #fff;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      transition: box-shadow 0.3s, transform 0.2s;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .btn-cta:hover {
+      box-shadow: 0 0 35px rgba(59, 130, 246, 0.5), 0 0 70px rgba(124, 58, 237, 0.2);
+      transform: translateY(-2px);
+      color: #fff;
+    }
+
+    .auth-card {
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(59, 130, 246, 0.2);
+      border-radius: 20px;
+      padding: 2.2rem 2rem;
+      box-shadow: 0 0 60px rgba(59, 130, 246, 0.07), 0 20px 60px rgba(0, 0, 0, 0.5);
+    }
+
+    .auth-tabs {
+      display: flex;
+      background: rgba(2, 6, 23, 0.5);
+      border-radius: 10px;
+      padding: 4px;
+      margin-bottom: 1.2rem;
+    }
+
+    .auth-tab {
+      flex: 1;
+      text-align: center;
+      padding: 0.55rem;
+      border-radius: 7px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--muted);
+      border: none;
+      background: transparent;
+      transition: all 0.2s;
+    }
+
+    .auth-tab.active {
+      background: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 18px rgba(59, 130, 246, 0.35);
+    }
+
+    .auth-form { display: none; }
+    .auth-form.active { display: block; }
+
+    .auth-title {
+      font-family: 'Syne', sans-serif;
+      font-size: 1.25rem;
+      font-weight: 700;
+      margin-bottom: 0.3rem;
+    }
+
+    .auth-subtitle {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-bottom: 1rem;
+    }
+
+    .form-group { margin-bottom: 0.85rem; }
+
+    .form-group label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .form-group input,
+    .form-group select {
+      width: 100%;
+      padding: 0.72rem 0.9rem;
+      background: rgba(2, 6, 23, 0.6);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 9px;
+      color: var(--text);
+      font-family: 'DM Sans', sans-serif;
+      font-size: 0.93rem;
+      outline: none;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+
+    .form-group input:focus,
+    .form-group select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+    }
+
+    .btn-submit {
+      width: 100%;
+      padding: 0.78rem;
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: #fff;
+      border: none;
+      border-radius: 9px;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 0.94rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: box-shadow 0.25s, transform 0.2s;
+      margin-top: 0.3rem;
+    }
+
+    .btn-submit:hover {
+      box-shadow: 0 0 30px rgba(59, 130, 246, 0.35);
+      transform: translateY(-1px);
+    }
+
+    .auth-messages {
+      list-style: none;
+      margin: 0 0 0.9rem;
+      padding: 0;
+    }
+
+    .auth-message {
+      padding: 0.62rem 0.75rem;
+      border-radius: 8px;
+      margin-bottom: 0.5rem;
+      font-size: 0.82rem;
+      border: 1px solid transparent;
+    }
+
+    .auth-message.error {
+      background: rgba(239, 68, 68, 0.12);
+      color: #fecaca;
+      border-color: rgba(248, 113, 113, 0.35);
+    }
+
+    .auth-message.success {
+      background: rgba(34, 197, 94, 0.12);
+      color: #bbf7d0;
+      border-color: rgba(74, 222, 128, 0.35);
+    }
+
+    section {
+      position: relative;
+      z-index: 1;
+      padding: 5.2rem 5vw;
+    }
+
+    .section-label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 0.7rem;
+    }
+
+    .section-title {
+      font-family: 'Syne', sans-serif;
+      font-size: clamp(1.8rem, 3.5vw, 2.5rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 2.5rem;
+      color: var(--text);
+    }
+
+    .steps-grid,
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1.2rem;
+    }
+
+    .step-card,
+    .feat-card {
+      background: var(--card);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius);
+      padding: 1.8rem 1.6rem;
+      transition: transform 0.25s, box-shadow 0.25s, border-color 0.25s;
+    }
+
+    .step-card:hover,
+    .feat-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--border);
+      box-shadow: 0 14px 35px rgba(0, 0, 0, 0.35);
+    }
+
+    .step-card h3,
+    .feat-card h3 {
+      font-family: 'Syne', sans-serif;
+      font-size: 1.06rem;
+      margin-bottom: 0.45rem;
+    }
+
+    .step-card p,
+    .feat-card p {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    footer {
+      position: relative;
+      z-index: 1;
+      border-top: 1px solid var(--border-soft);
+      padding: 1.8rem 5vw;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .fade-in {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+
+    .fade-in.visible {
+      opacity: 1;
+      transform: none;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.3); }
+    }
+
+    @media (max-width: 960px) {
+      #hero { grid-template-columns: 1fr; }
+      .steps-grid,
+      .features-grid { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+
+    @media (max-width: 560px) { }
+  </style>
+</head>
+<body>
+  <canvas id="particles"></canvas>
+
+  <nav>
+    <a href="{{ url_for('index') }}" class="nav-logo"><span class="dot"></span>Sentinel AI</a>
+    <div class="nav-links">
+      <a href="#hero">Home</a>
+      <a href="#how">Pipeline</a>
+      <a href="#features">Features</a>
+      <a href="#footer">Contact</a>
+      <a href="#dashboard" class="btn-nav">Login</a>
+    </div>
+  </nav>
+
+  <section id="hero">
+    <div class="hero-glow"></div>
+
+    <div class="hero-left fade-in">
+      <div class="hero-badge">Live Threat Detection</div>
+      <h1>Security should not wait for <span>humans.</span></h1>
+      <p class="hero-sub">AI-powered monitoring for images, videos, and live webcam feeds with fast detection and evidence-ready outputs.</p>
+      <a href="http://localhost:3001" class="btn-cta">Admin Login</a>
+    </div>
+
+    <div class="auth-card fade-in" id="dashboard" style="transition-delay:.12s">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <ul class="auth-messages">
+            {% for category, message in messages %}
+              <li class="auth-message {{ 'success' if category == 'success' else 'error' }}">{{ message }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      {% endwith %}
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" onclick="switchTab('login')">Login</button>
+        <button type="button" class="auth-tab" onclick="switchTab('register')">Register</button>
+      </div>
+
+      <div class="auth-form active" id="form-login">
+        <div class="auth-title">User Login</div>
+        <div class="auth-subtitle">Login after admin approval</div>
+        <form id="loginForm" autocomplete="on">
+          <div class="form-group">
+            <label>Role</label>
+            <select name="role" id="login-role" required>
+              <option value="user" selected>USER</option>
+              <option value="police">POLICE</option>
+              <option value="admin">ADMIN</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Username</label>
+            <input type="text" name="username" placeholder="Enter username" required>
+          </div>
+          <div class="form-group">
+            <label>Password</label>
+            <input type="password" name="password" placeholder="Enter password" required>
+          </div>
+          <button type="submit" class="btn-submit">Login</button>
+        </form>
+      </div>
+
+      <div class="auth-form" id="form-register">
+        <div class="auth-title">Create Account</div>
+        <div class="auth-subtitle">Register and wait for admin approval</div>
+        <form id="registerForm" autocomplete="on">
+          <div class="form-group">
+            <label>Username</label>
+            <input type="text" name="username" placeholder="Username" required>
+          </div>
+          <div class="form-group">
+            <label>Password</label>
+            <input type="password" name="password" placeholder="Password" required>
+          </div>
+          <div class="form-group">
+            <label>Confirm Password</label>
+            <input type="password" name="confirm_password" placeholder="Confirm Password" required>
+          </div>
+          <div class="form-group">
+            <label>Role</label>
+            <select name="role" required>
+              <option value="police">POLICE</option>
+              <option value="user" selected>USER</option>
+            </select>
+          </div>
+          <button type="submit" class="btn-submit">Register</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="section-label">System Pipeline</div>
+    <div class="section-title">How Sentinel Works</div>
+    <div class="steps-grid">
+      <div class="step-card fade-in">
+        <h3>Capture Data</h3>
+        <p>Ingest image files, uploaded videos, or live camera frames for immediate processing.</p>
+      </div>
+      <div class="step-card fade-in" style="transition-delay:.1s">
+        <h3>AI Detection</h3>
+        <p>YOLOv8 evaluates each frame and returns confidence-scored detections with overlays.</p>
+      </div>
+      <div class="step-card fade-in" style="transition-delay:.2s">
+        <h3>Review Output</h3>
+        <p>Inspect flagged frames, model performance, and charted insights through your dashboard tools.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="section-label">Capabilities</div>
+    <div class="section-title">Core Features</div>
+    <div class="features-grid">
+      <div class="feat-card fade-in">
+        <h3>Image Threat Scan</h3>
+        <p>Run detection on single images with visualized results and confidence output.</p>
+      </div>
+      <div class="feat-card fade-in" style="transition-delay:.08s">
+        <h3>Video Frame Analysis</h3>
+        <p>Process video streams frame-by-frame to identify potential threats.</p>
+      </div>
+      <div class="feat-card fade-in" style="transition-delay:.16s">
+        <h3>Real-Time Monitoring</h3>
+        <p>Enable webcam analysis for continuous on-device surveillance support.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer id="footer">
+    <div>Sentinel AI Dashboard © 2026</div>
+    <div>Weapon Detection System</div>
+  </footer>
+
+  <script>
+    function switchTab(tab) {
+      const loginTab = document.querySelectorAll('.auth-tab')[0];
+      const registerTab = document.querySelectorAll('.auth-tab')[1];
+      const loginForm = document.getElementById('form-login');
+      const registerForm = document.getElementById('form-register');
+
+      loginTab.classList.toggle('active', tab === 'login');
+      registerTab.classList.toggle('active', tab === 'register');
+      loginForm.classList.toggle('active', tab === 'login');
+      registerForm.classList.toggle('active', tab === 'register');
+    }
+
+    const initialTab = "{{ active_tab|default('login') }}";
+    switchTab(initialTab === 'register' ? 'register' : 'login');
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) entry.target.classList.add('visible');
+      });
+    }, { threshold: 0.1 });
+
+    document.querySelectorAll('.fade-in').forEach((el) => observer.observe(el));
+
+    const canvas = document.getElementById('particles');
+    const ctx = canvas.getContext('2d');
+    let W;
+    let H;
+    const dots = [];
+
+    function resize() {
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+    }
+
+    function rand(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    resize();
+    window.addEventListener('resize', resize);
+
+    for (let i = 0; i < 80; i += 1) {
+      dots.push({
+        x: rand(0, W),
+        y: rand(0, H),
+        vx: rand(-0.18, 0.18),
+        vy: rand(-0.18, 0.18),
+        r: rand(0.8, 2),
+        a: rand(0.15, 0.5)
+      });
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      dots.forEach((d) => {
+        d.x += d.vx;
+        d.y += d.vy;
+
+        if (d.x < 0) d.x = W;
+        if (d.x > W) d.x = 0;
+        if (d.y < 0) d.y = H;
+        if (d.y > H) d.y = 0;
+
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(59,130,246,${d.a})`;
+        ctx.fill();
+      });
+
+      for (let i = 0; i < dots.length; i += 1) {
+        for (let j = i + 1; j < dots.length; j += 1) {
+          const dx = dots[i].x - dots[j].x;
+          const dy = dots[i].y - dots[j].y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+
+          if (dist < 130) {
+            ctx.beginPath();
+            ctx.moveTo(dots[i].x, dots[i].y);
+            ctx.lineTo(dots[j].x, dots[j].y);
+            ctx.strokeStyle = `rgba(59,130,246,${0.07 * (1 - dist / 130)})`;
+            ctx.lineWidth = 0.6;
+            ctx.stroke();
+          }
+        }
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    draw();
+
+  // LOGIN
+  document.getElementById('loginForm')
+    .addEventListener('submit', async function(e) {
+      e.preventDefault();
+      const username = this.querySelector('[name=username]').value.trim();
+      const password = this.querySelector('[name=password]').value;
+      const role = this.querySelector('[name=role]').value;
+      const btn = this.querySelector('.btn-submit');
+      btn.textContent = 'Logging in...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          credentials: 'include',
+          body: JSON.stringify({username, password, role})
+        });
+        const data = await res.json();
+        if (data.success) {
+          btn.textContent = '✓ Redirecting...';
+          btn.style.background = 'linear-gradient(135deg,#16a34a,#15803d)';
+          const urls = {
+            admin:  'http://localhost:3001',
+            police: 'http://localhost:3002',
+            user:   'http://localhost:3003'
+          };
+          setTimeout(() => {
+            window.location.href = urls[data.role];
+          }, 1500);
+        } else {
+          showMsg(data.error || 'Invalid credentials', 'error');
+          btn.textContent = 'Login';
+          btn.disabled = false;
+        }
+      } catch(err) {
+        showMsg('Cannot reach Flask. Run python app.py first.', 'error');
+        btn.textContent = 'Login';
+        btn.disabled = false;
+      }
+    });
+
+  // REGISTER
+  document.getElementById('registerForm')
+    .addEventListener('submit', async function(e) {
+      e.preventDefault();
+      const username = this.querySelector('[name=username]').value.trim();
+      const password = this.querySelector('[name=password]').value;
+      const confirm  = this.querySelector('[name=confirm_password]').value;
+      const role     = this.querySelector('[name=role]').value;
+      if (password !== confirm) {
+        showMsg('Passwords do not match', 'error');
+        return;
+      }
+      const btn = this.querySelector('.btn-submit');
+      btn.textContent = 'Registering...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          credentials: 'include',
+          body: JSON.stringify({
+            username, password, role,
+            full_name: username,
+            email: username + '@sentinel.local'
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showMsg('Registered successfully! Please login.', 'success');
+          setTimeout(() => switchTab('login'), 1500);
+        } else {
+          showMsg(data.error || 'Registration failed', 'error');
+        }
+      } catch(err) {
+        showMsg('Cannot reach Flask server.', 'error');
+      } finally {
+        btn.textContent = 'Register';
+        btn.disabled = false;
+      }
+    });
+
+  // FLASH MSG HELPER
+  function showMsg(msg, type) {
+    let el = document.querySelector('.auth-messages');
+    if (!el) {
+      el = document.createElement('ul');
+      el.className = 'auth-messages';
+      document.getElementById('dashboard').prepend(el);
+    }
+    el.innerHTML = 
+      `<li class="auth-message ${type}">${msg}</li>`;
+    setTimeout(() => { el.innerHTML = ''; }, 4000);
+  }
+  </script>
+</body>
+</html>

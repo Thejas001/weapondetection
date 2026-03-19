@@ -1,0 +1,6 @@
+('Admin','admin@sentinel.local','admin',
+         'admin123','admin'),
+        ('Police','police@sentinel.local','police',
+         'police123','police'),
+        ('User','user@sentinel.local','user',
+         'user123','user'),

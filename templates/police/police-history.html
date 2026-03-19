@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Police History | Sentinel AI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
+  <style>
+    body { background-color: #0f172a; color: #e2e8f0; }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
+    .active-link { background: #2563eb; color: #ffffff; }
+    .muted { color: #94a3b8; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <div class="flex">
+    <aside class="w-72 min-h-screen panel m-4 p-4">
+      <div class="flex items-center gap-3 mb-8">
+        <div class="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center">
+          <i class="fas fa-shield-alt text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white">Sentinel AI</h1>
+          <p class="text-xs muted">Police Control Panel</p>
+        </div>
+      </div>
+      <nav class="space-y-2 text-sm">
+        <a href="{{ url_for('police_dash') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'dashboard' else '' }}"><i class="fas fa-table-columns"></i><span>Dashboard</span></a>
+        <a href="{{ url_for('police_alerts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'alerts' else '' }}"><i class="fas fa-triangle-exclamation"></i><span>Alerts</span></a>
+        <a href="{{ url_for('police_livecam') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'livecam' else '' }}"><i class="fas fa-video"></i><span>Live Cam</span></a>
+        <a href="{{ url_for('police_reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'reports' else '' }}"><i class="fas fa-file-lines"></i><span>Reports</span></a>
+        <a href="{{ url_for('police_history') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'history' else '' }}"><i class="fas fa-clock-rotate-left"></i><span>History</span></a>
+      </nav>
+      <div class="mt-8 pt-6 border-t border-slate-700">
+        <a href="{{ url_for('user_logout') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 text-red-300"><i class="fas fa-right-from-bracket"></i><span>Logout</span></a>
+      </div>
+    </aside>
+
+    <main class="flex-1 p-4 md:p-8">
+      <div class="mb-6">
+        <h2 class="text-2xl md:text-3xl font-bold text-white">All Users History</h2>
+        <p class="muted text-sm">Complete detection history across image, video, and webcam for all users.</p>
+      </div>
+
+      <div class="panel p-5 overflow-x-auto">
+        <table class="w-full text-sm border border-slate-700 rounded-lg overflow-hidden">
+          <thead class="bg-slate-800 text-slate-200">
+            <tr>
+              <th class="text-left px-3 py-2">Date/Time</th>
+              <th class="text-left px-3 py-2">User</th>
+              <th class="text-left px-3 py-2">Role</th>
+              <th class="text-left px-3 py-2">Type</th>
+              <th class="text-left px-3 py-2">Source</th>
+              <th class="text-left px-3 py-2">Status</th>
+              <th class="text-left px-3 py-2">Detections</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in history_items %}
+            <tr class="border-t border-slate-700">
+              <td class="px-3 py-2">{{ item.created_at }}</td>
+              <td class="px-3 py-2">{{ item.username }}</td>
+              <td class="px-3 py-2">{{ item.role }}</td>
+              <td class="px-3 py-2">{{ item.source_type }}</td>
+              <td class="px-3 py-2">{{ item.source_filename }}</td>
+              <td class="px-3 py-2">
+                {% if item.detected %}
+                  <span class="px-2 py-1 rounded text-xs bg-red-500/20 border border-red-500/30 text-red-300">Detected</span>
+                {% else %}
+                  <span class="px-2 py-1 rounded text-xs bg-green-500/20 border border-green-500/30 text-green-300">No Weapon</span>
+                {% endif %}
+              </td>
+              <td class="px-3 py-2">{{ item.detection_count }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="px-3 py-4 text-slate-400">No history available.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

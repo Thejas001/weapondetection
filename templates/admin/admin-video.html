@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - Video Detection</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#0b0f19] text-gray-100 min-h-screen">
+<div class="min-h-screen flex">
+    <aside class="w-64 bg-[#0b0f19] border-r border-[#1f2937] hidden md:flex md:flex-col">
+        <div class="h-16 flex items-center px-6 border-b border-[#1f2937]">
+            <h1 class="text-sm font-bold">SentinelAI Admin</h1>
+        </div>
+        <nav class="p-4 space-y-2 text-sm">
+            <a href="{{ url_for('admin_dash') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Dashboard</a>
+            <a href="{{ url_for('admin_image') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Image Detection</a>
+            <a href="{{ url_for('admin_video') }}" class="block px-3 py-2 rounded bg-blue-600">Video Detection</a>
+            <a href="{{ url_for('admin_webcam') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Webcam Feed</a>
+            <a href="{{ url_for('admin_data_training') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Data Training</a>
+            <a href="{{ url_for('admin_users') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">User Management</a>
+            <a href="{{ url_for('admin_logout') }}" class="block px-3 py-2 rounded bg-gray-800 hover:bg-gray-700">Logout</a>
+        </nav>
+    </aside>
+
+    <main class="flex-1 p-0">
+        <iframe src="{{ url_for('video') }}" class="w-full h-screen border-0"></iframe>
+    </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detection Charts</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+    <div class="max-w-6xl mx-auto p-6">
+        <div class="bg-gray-900 border border-gray-700 rounded-xl p-6">
+            <h1 class="text-2xl font-bold">Detection Analytics</h1>
+            <p class="text-sm text-gray-400 mt-1">Weapon-based and Source-based charts from saved history.</p>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+                <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
+                    <h2 class="text-sm font-semibold mb-2 text-gray-300">Weapon-Based Chart</h2>
+                    <div id="weapon_chart" class="w-full h-[420px]"></div>
+                </div>
+                <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
+                    <h2 class="text-sm font-semibold mb-2 text-gray-300">Image / Video / Live Chart</h2>
+                    <div id="source_chart" class="w-full h-[420px]"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+      const weaponChartData = JSON.parse('{{ weapon_chart_data|safe }}');
+      const sourceChartData = JSON.parse('{{ source_chart_data|safe }}');
+
+      google.charts.load('current', { packages: ['corechart'] });
+      google.charts.setOnLoadCallback(drawCharts);
+
+      function drawCharts() {
+        drawWeaponChart();
+        drawSourceChart();
+      }
+
+      function drawWeaponChart() {
+        const data = google.visualization.arrayToDataTable(weaponChartData);
+        const options = {
+          backgroundColor: 'transparent',
+          pieHole: 0.35,
+          legend: { textStyle: { color: '#e5e7eb' } },
+          chartArea: { width: '90%', height: '80%' }
+        };
+        const chart = new google.visualization.PieChart(document.getElementById('weapon_chart'));
+        chart.draw(data, options);
+      }
+
+      function drawSourceChart() {
+        const data = google.visualization.arrayToDataTable(sourceChartData);
+        const options = {
+          backgroundColor: 'transparent',
+          legend: { position: 'none' },
+          hAxis: { textStyle: { color: '#e5e7eb' } },
+          vAxis: { textStyle: { color: '#e5e7eb' }, minValue: 0 },
+          colors: ['#3b82f6'],
+          chartArea: { width: '78%', height: '72%' }
+        };
+        const chart = new google.visualization.ColumnChart(document.getElementById('source_chart'));
+        chart.draw(data, options);
+      }
+
+      window.addEventListener('resize', drawCharts);
+    </script>
+</body>
+</html>

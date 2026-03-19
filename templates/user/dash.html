@@ -1,0 +1,47 @@
+{% extends 'user/base.html' %}
+{% block title %}User Dashboard{% endblock %}
+{% block mobile_title %}User Dashboard{% endblock %}
+{% block content %}
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+    <div class="bg-gray-900 border border-gray-700 rounded p-4"><div class="text-gray-400 text-sm">Total Scans</div><div class="text-2xl font-bold">{{ total_scans }}</div></div>
+    <div class="bg-gray-900 border border-gray-700 rounded p-4"><div class="text-gray-400 text-sm">Total Alerts</div><div class="text-2xl font-bold">{{ total_alerts }}</div></div>
+    <div class="bg-gray-900 border border-gray-700 rounded p-4"><div class="text-gray-400 text-sm">Image/Video</div><div class="text-2xl font-bold">{{ image_scans }} / {{ video_scans }}</div></div>
+    <div class="bg-gray-900 border border-gray-700 rounded p-4"><div class="text-gray-400 text-sm">Live Detections</div><div class="text-2xl font-bold">{{ live_scans }}</div></div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-gray-900 border border-gray-700 rounded">
+        <div class="p-4 border-b border-gray-700 font-semibold">Recent Activity</div>
+        <div class="p-4 space-y-3">
+            {% for event in events %}
+                <div class="flex items-center justify-between border border-gray-800 rounded p-3">
+                    <div>
+                        <div class="font-medium">{{ event.weapon_label }} • {{ event.source }}</div>
+                        <div class="text-xs text-gray-400">{{ event.timestamp }} • {{ event.kind }}</div>
+                    </div>
+                    <div class="text-sm">{{ event.confidence_pct }}%</div>
+                </div>
+            {% else %}
+                <div class="text-gray-400 text-sm">No records yet.</div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="bg-gray-900 border border-gray-700 rounded">
+        <div class="p-4 border-b border-gray-700 font-semibold">Recent Alerts</div>
+        <div class="p-4 space-y-3">
+            {% for event in alerts %}
+                <div class="flex items-center justify-between border border-red-900/50 bg-red-950/20 rounded p-3">
+                    <div>
+                        <div class="font-medium">{{ event.weapon_label }} detected</div>
+                        <div class="text-xs text-gray-400">{{ event.timestamp }} • {{ event.source }}</div>
+                    </div>
+                    <div class="text-sm text-red-300">{{ event.confidence_pct }}%</div>
+                </div>
+            {% else %}
+                <div class="text-gray-400 text-sm">No alert records in DB.</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

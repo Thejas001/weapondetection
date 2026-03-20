@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import tensorflow as tf
 from re import DEBUG, sub
-from flask import Flask, render_template, request, redirect, send_file, url_for, Response, session, get_flashed_messages
+from flask import (Flask, render_template, request, redirect, send_file, url_for, Response, session, get_flashed_messages, jsonify, send_from_directory)
 from werkzeug.utils import secure_filename, send_from_directory
 import os
 import subprocess
@@ -55,28 +55,29 @@ def after_request(response):
     return response
 
 from flask_cors import CORS
-CORS(app, supports_credentials=True,
-     origins=[
-         'http://localhost:3001',
-         'http://localhost:3002',
-         'http://localhost:3003',
-         'http://localhost:5000'
-     ])
-app.secret_key = 'sentinelai-weapon-2024'
-app.config.update(
-    SESSION_COOKIE_SAMESITE="None",
-    SESSION_COOKIE_SECURE=False
+CORS(app,
+  supports_credentials=True,
+  origins=[
+    "http://localhost:3001",
+    "http://localhost:3002",
+    "http://localhost:3003",
+    "http://localhost:5000"
+  ]
 )
+app.secret_key = "sentinelai-weapon-2024"
+app.permanent_session_lifetime = timedelta(hours=24)
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = False
+app.config['SESSION_COOKIE_HTTPONLY'] = True
 
 
 def get_db():
     conn = sqlite3.connect(
-        ADMIN_DB_PATH,
+        'admin.sqlite3',
         timeout=30,
         check_same_thread=False
     )
     conn.execute('PRAGMA journal_mode=WAL')
-    conn.execute('PRAGMA synchronous=NORMAL')
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -98,6 +99,41 @@ def init_admin_db():
             'INSERT INTO Admin (username, password) VALUES (?, ?)',
             ('admin', 'Admin123')
         )
+    conn.commit()
+    conn.close()
+
+
+def init_db():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'user',
+            full_name TEXT,
+            email TEXT,
+            status TEXT DEFAULT 'active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_login TIMESTAMP
+        )
+    ''')
+    
+    default_users = [
+        ('admin', 'admin123', 'admin', 'System Admin'),
+        ('police', 'police123', 'police', 'Police Officer'),
+        ('user', 'user123', 'user', 'Normal User')
+    ]
+    
+    for username, password, role, full_name in default_users:
+        cursor.execute('SELECT id FROM users WHERE username = ?', (username,))
+        if not cursor.fetchone():
+            cursor.execute(
+                'INSERT INTO users (username, password, role, full_name) VALUES (?, ?, ?, ?)',
+                (username, password, role, full_name)
+            )
+            
     conn.commit()
     conn.close()
 
@@ -255,6 +291,34 @@ def create_pdf_report(source_type, username, role, source_filename, detections, 
     return report_filename, report_path
 
 
+def save_detection(weapon_type, confidence, image_path=None, output_path=None, source="image", location="Upload"):
+    """Save a single weapon detection to the detections table for the alerts/history pages."""
+    try:
+        user_id = session.get('user_id', 1)
+        conn = get_db()
+        c = conn.cursor()
+        c.execute('''INSERT INTO detections
+            (weapon_type, confidence, location, image_path, output_path, user_id, source, status)
+            VALUES (?,?,?,?,?,?,?,"unresolved")''',
+            (
+                str(weapon_type),
+                float(confidence) if confidence else 0.0,
+                location,
+                str(image_path) if image_path else "",
+                str(output_path) if output_path else "",
+                int(user_id),
+                source
+            )
+        )
+        conn.commit()
+        conn.close()
+        print(f"Saved detection for user {user_id}: {weapon_type} {confidence}%")
+    except Exception as e:
+        print(f"Save detection error: {e}")
+        import traceback
+        traceback.print_exc()
+
+
 def save_detection_history(username, role, source_type, source_filename, detections, report_filename, report_path, report_time):
     detection_summary = json.dumps(detections)
     conn = get_db()
@@ -294,36 +358,67 @@ def init_db():
     conn = get_db()
     try:
         c = conn.cursor()
+        # Create users table
         c.execute('''CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             full_name TEXT NOT NULL,
             email TEXT UNIQUE NOT NULL,
             username TEXT UNIQUE NOT NULL,
             password TEXT NOT NULL,
-            role TEXT NOT NULL,
-            phone TEXT DEFAULT '',
-            badge_number TEXT DEFAULT '',
-            department TEXT DEFAULT '',
-            status TEXT DEFAULT 'active',
+            role TEXT NOT NULL 
+                CHECK(role IN ("admin","police","user")),
+            phone TEXT DEFAULT "",
+            badge_number TEXT DEFAULT "",
+            department TEXT DEFAULT "",
+            status TEXT DEFAULT "active",
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             last_login TIMESTAMP
         )''')
-        # Default accounts
+        # Insert default accounts
         defaults = [
-            ('Admin','admin@sentinel.local','admin',
-             'admin123','admin'),
-            ('Police','police@sentinel.local','police',
-             'police123','police'),
-            ('User','user@sentinel.local','user',
-             'user123','user'),
+            ('Administrator',
+             'admin@sentinel.local',
+             'admin','admin123','admin'),
+            ('Police Officer',
+             'police@sentinel.local',
+             'police','police123','police'),
+            ('Test User',
+             'user@sentinel.local',
+             'user','user123','user'),
         ]
         for d in defaults:
             c.execute('''INSERT OR IGNORE INTO users
                 (full_name,email,username,password,role)
                 VALUES(?,?,?,?,?)''', d)
+        # Create detections table for real-time alert saving
+        c.execute('''CREATE TABLE IF NOT EXISTS detections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            weapon_type TEXT NOT NULL,
+            confidence REAL,
+            location TEXT DEFAULT "Image Upload",
+            image_path TEXT,
+            output_path TEXT,
+            user_id INTEGER,
+            status TEXT DEFAULT "unresolved",
+            source TEXT DEFAULT "image",
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )''')
+        conn.commit()
+        print("Database initialized successfully")
+        # Migrate: ensure status/forwarded_to/source columns exist on detections table
+        for col_sql in [
+            "ALTER TABLE detections ADD COLUMN status TEXT DEFAULT 'unresolved'",
+            "ALTER TABLE detections ADD COLUMN forwarded_to TEXT DEFAULT NULL",
+            "ALTER TABLE detections ADD COLUMN source TEXT DEFAULT 'image'",
+        ]:
+            try:
+                c.execute(col_sql)
+            except Exception:
+                pass  # Column already exists
         conn.commit()
     finally:
         conn.close()
+
 init_db()
 
 def allowed_file(filename):
@@ -443,113 +538,240 @@ def generate(username='guest', role='UNKNOWN'):
          
 @app.route('/')
 def index():
-    return render_template('index.html', active_tab='login')
-
-from flask import jsonify
+    return render_template('index.html',
+                           active_tab='login')
 
 @app.route('/api/login', methods=['POST'])
 def api_login():
     try:
-        data = request.get_json()
-        username = data.get('username','').strip()
-        password = data.get('password','').strip()
-        role = data.get('role','').strip().lower()
+        data = request.get_json(force=True)
+        if not data:
+            return jsonify({
+                'success': False,
+                'error': 'No data received'
+            }), 400
+
+        username = str(
+            data.get('username', '')
+        ).strip().lower()
+        password = str(
+            data.get('password', '')
+        ).strip()
+        role = str(
+            data.get('role', '')
+        ).strip().lower()
+
+        print(f"LOGIN: user='{username}' "
+              f"pass='{password}' role='{role}'")
 
         if not all([username, password, role]):
-            return jsonify({'success':False,
-                'error':'All fields required'}), 400
+            return jsonify({
+                'success': False,
+                'error': 'All fields required'
+            }), 400
+
+        if role not in ['admin', 'police', 'user']:
+            return jsonify({
+                'success': False,
+                'error': f'Invalid role: {role}'
+            }), 400
 
         conn = get_db()
         try:
             c = conn.cursor()
-            print("LOGIN ATTEMPT:", username, role)
-            c.execute('''SELECT id,role,password,full_name,username
-                FROM users
-                WHERE username=? AND role=?''',
-                (username, role))
-            user = c.fetchone()
             
+            # Debug: find user by username only
+            c.execute(
+                'SELECT id,username,password,role,status'
+                ' FROM users WHERE username=?',
+                (username,)
+            )
+            found = c.fetchone()
+            print(f"Found by username: {dict(found) if found else 'NOT FOUND'}")
+
+            # Full match
+            c.execute('''
+                SELECT id, full_name, username, role
+                FROM users
+                WHERE LOWER(username)=?
+                AND password=?
+                AND LOWER(role)=?
+                AND status="active"
+            ''', (username, password, role))
+            user = c.fetchone()
+            print(f"Full match: {dict(user) if user else 'NO MATCH'}")
+
             if user:
-                print("USER FOUND IN DB")
-                if user[2] == password:
-                    c.execute('''UPDATE users SET
-                        last_login=CURRENT_TIMESTAMP
-                        WHERE id=?''', (user[0],))
-                    conn.commit()
-                    session.permanent = True
-                    session['user_id']   = user[0]
-                    session['role']      = user[1]
-                    session['username']  = user[4]
-                    session['full_name'] = user[3]
-                    return jsonify({
-                        'success': True,
-                        'role':      user[1],
-                        'username':  user[4],
-                        'full_name': user[3]
-                    })
-                else:
-                    return jsonify({'success':False, 'error':'Incorrect password'}), 401
+                c.execute(
+                    'UPDATE users SET '
+                    'last_login=CURRENT_TIMESTAMP '
+                    'WHERE id=?',
+                    (user[0],)
+                )
+                conn.commit()
+                session.permanent = True
+                session['user_id']   = user[0]
+                session['username']  = user[2]
+                session['role']      = user[3]
+                session['full_name'] = user[1]
+                print(f"Login SUCCESS: {user[2]} as {user[3]}")
+                return jsonify({
+                    'success':   True,
+                    'role':      user[3],
+                    'username':  user[2],
+                    'full_name': user[1]
+                })
+
+            # Wrong password or role
+            if found:
+                print(f"Password mismatch or wrong role")
+                print(f"DB password: '{found[2]}'")
+                print(f"Sent password: '{password}'")
+                print(f"DB role: '{found[3]}'")
+                print(f"Sent role: '{role}'")
+                return jsonify({
+                    'success': False,
+                    'error': 'Wrong password or role'
+                }), 401
             else:
-                print("USER NOT FOUND")
-                return jsonify({'success':False, 'error':'User not found'}), 401
+                return jsonify({
+                    'success': False,
+                    'error': 'User not found'
+                }), 401
+
         finally:
             conn.close()
+
     except Exception as e:
-        return jsonify({'success':False,
-            'error':str(e)}), 500
+        print(f"Login error: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
 
 @app.route('/api/register', methods=['POST'])
 def api_register():
     try:
-        data = request.get_json()
-        if not all([data.get('username'),
-                    data.get('password'),
-                    data.get('role')]):
-            return jsonify({'success':False,
-                'error':'All fields required'}),400
+        data = request.get_json(force=True)
+        if not data:
+            return jsonify({
+                'success': False,
+                'error': 'No data'
+            }), 400
+
+        username = str(
+            data.get('username', '')
+        ).strip().lower()
+        password = str(
+            data.get('password', '')
+        ).strip()
+        role = str(
+            data.get('role', 'user')
+        ).strip().lower()
+        full_name = str(
+            data.get('full_name', username)
+        ).strip()
+        email = str(
+            data.get('email',
+                username + '@sentinel.local')
+        ).strip()
+
+        print(f"REGISTER: user='{username}' "
+              f"role='{role}'")
+
+        if not username or not password:
+            return jsonify({
+                'success': False,
+                'error': 'Username and password required'
+            }), 400
+
+        if role not in ['admin', 'police', 'user']:
+            role = 'user'  # default to user
+
         conn = get_db()
         try:
-            role_insert = data['role'].lower()
-            print("REGISTER ATTEMPT - Username:", data['username'], "Role:", role_insert)
             c = conn.cursor()
-            c.execute('''INSERT INTO users
-                (full_name,email,username,password,role)
-                VALUES(?,?,?,?,?)''',(
-                data.get('full_name', data['username']),
-                data.get('email',
-                    data['username']+'@sentinel.local'),
-                data['username'],
-                data['password'],
-                role_insert
-            ))
+            c.execute('''
+                INSERT INTO users
+                (full_name, email, username,
+                 password, role, status)
+                VALUES (?, ?, ?, ?, ?, "active")
+            ''', (full_name, email, username,
+                  password, role))
             conn.commit()
-            print("REGISTER SUCCESS - INSERT COMPLETED")
-            return jsonify({'success':True,
-                'message':'Registered successfully'})
+            print(f"Registered: {username} as {role}")
+            return jsonify({
+                'success': True,
+                'message': 'Registration successful. '
+                           'You can now login.'
+            })
         finally:
             conn.close()
+
     except sqlite3.IntegrityError:
-        return jsonify({'success':False,
-            'error':'Username already exists'}),409
+        return jsonify({
+            'success': False,
+            'error': 'Username already exists'
+        }), 409
     except Exception as e:
-        return jsonify({'success':False,
-            'error':str(e)}),500
+        print(f"Register error: {e}")
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
 
 @app.route('/api/session', methods=['GET'])
 def api_session():
     if 'user_id' in session:
         return jsonify({
-            'logged_in':True,
-            'role':session['role'],
-            'username':session['username'],
-            'full_name':session['full_name']
+            'logged_in': True,
+            'user_id':   session.get('user_id'),
+            'username':  session.get('username'),
+            'role':      session.get('role'),
+            'full_name': session.get('full_name')
         })
-    return jsonify({'logged_in':False}),401
+    return jsonify({'logged_in': False}), 401
 
 @app.route('/api/logout', methods=['POST'])
 def api_logout():
     session.clear()
-    return jsonify({'success':True})
+    return jsonify({'success': True})
+
+@app.route('/api/test-db')
+def test_db():
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        c.execute(
+            'SELECT id,username,role,status FROM users'
+        )
+        users = [dict(row) for row in c.fetchall()]
+        conn.close()
+        return jsonify({
+            'status': 'connected',
+            'total_users': len(users),
+            'users': users
+        })
+    except Exception as e:
+        return jsonify({
+            'status': 'error',
+            'error': str(e)
+        }), 500
+
+@app.route('/api/users', methods=['GET'])
+def get_users():
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute('''SELECT id, full_name, username,
+            role, status, created_at, last_login
+            FROM users ORDER BY created_at DESC''')
+        users = [dict(row) for row in c.fetchall()]
+        return jsonify(users)
+    finally:
+        conn.close()
 
 @app.route('/login')
 def login():
@@ -1386,6 +1608,26 @@ def predict():
         report_time = datetime.datetime.now()
         report_filename, report_path = create_pdf_report('IMAGE', username, role, filename, detections, report_time)
         history_id = save_detection_history(username, role, 'IMAGE', filename, detections, report_filename, report_path, report_time)
+        # Save each detection to the detections table for alerts/history pages
+        if detections:
+            for det in detections:
+                save_detection(
+                    weapon_type=det.get('class_name', 'Unknown'),
+                    confidence=det.get('confidence', 0),
+                    image_path=filename,
+                    output_path="",
+                    source="image",
+                    location="Image Upload"
+                )
+        else:
+            save_detection(
+                weapon_type="No Weapon",
+                confidence=100.0,
+                image_path=filename,
+                output_path="",
+                source="image",
+                location="Image Upload"
+            )
 
         report_details = {
             'username': username,
@@ -1585,6 +1827,27 @@ def predict_img():
                     'created_at': report_time.strftime('%Y-%m-%d %H:%M:%S'),
                     'history_id': history_id
                 }
+
+                # Save each detection to the detections table for alerts/history pages
+                if detections_summary:
+                    for det in detections_summary:
+                        save_detection(
+                            weapon_type=det.get('class_name', 'Unknown'),
+                            confidence=det.get('max_confidence', det.get('confidence', 0)),
+                            image_path=f.filename,
+                            output_path="output.mp4",
+                            source="video",
+                            location="Video Upload"
+                        )
+                else:
+                    save_detection(
+                        weapon_type="No Weapon",
+                        confidence=100.0,
+                        image_path=f.filename,
+                        output_path="output.mp4",
+                        source="video",
+                        location="Video Upload"
+                    )
 
                 return render_template('video.html', report_details=report_details)
 
@@ -1906,6 +2169,358 @@ def admin_performance():
         return redirect(url_for('admin_login'))
     return performance()
 
+@app.route('/api/detections', methods=['GET'])
+def api_detections():
+    try:
+        user_id = session.get('user_id')
+        role = session.get('user_role', session.get('role', 'user')).lower()
+        conn = get_db()
+        c = conn.cursor()
+        # First try the detections table (most accurate for history page)
+        try:
+            if role in ['admin', 'police']:
+                c.execute('''SELECT id, weapon_type, confidence, location,
+                    image_path, output_path, status, source, timestamp, user_id
+                    FROM detections
+                    ORDER BY id DESC LIMIT 100''')
+            else:
+                c.execute('''SELECT id, weapon_type, confidence, location,
+                    image_path, output_path, status, source, timestamp, user_id
+                    FROM detections
+                    WHERE user_id = ?
+                    ORDER BY id DESC LIMIT 100''', (user_id,))
+            
+            rows = c.fetchall()
+            cols = [d[0] for d in c.description]
+            result = [dict(zip(cols, row)) for row in rows]
+            conn.close()
+            if result:
+                return jsonify(result)
+        except Exception as e:
+            pass
+        # Fallback: read from DetectionHistory and reshape to match expected fields
+        try:
+            c.execute('''SELECT id, source_type, source_filename, detected,
+                detection_count, detection_summary, created_at
+                FROM DetectionHistory ORDER BY id DESC LIMIT 100''')
+            rows = c.fetchall()
+            result = []
+            for row in rows:
+                try:
+                    summary = json.loads(row[5]) if row[5] else []
+                except Exception:
+                    summary = []
+                top = summary[0] if summary else {}
+                result.append({
+                    'id': row[0],
+                    'weapon_type': top.get('class_name', row[1] or 'Unknown'),
+                    'confidence': top.get('max_confidence', top.get('confidence', 0)),
+                    'location': row[2] or 'Unknown',
+                    'image_path': row[2] or '',
+                    'output_path': '',
+                    'status': 'unresolved',
+                    'source': (row[1] or 'image').lower(),
+                    'timestamp': row[6] or '',
+                    'detected': bool(row[3]),
+                    'detection_count': row[4] or 0
+                })
+            conn.close()
+            return jsonify(result)
+        except Exception:
+            pass
+        conn.close()
+        return jsonify([])
+    except Exception as e:
+        print(f"Detections error: {e}")
+        return jsonify([])
+
+@app.route('/api/detections_old_fallback', methods=['GET'])
+def api_detections_old():
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        for table in ['detection_results', 'Report']:
+            try:
+                c.execute(f'SELECT * FROM {table} ORDER BY id DESC LIMIT 50')
+                rows = c.fetchall()
+                cols = [d[0] for d in c.description]
+                conn.close()
+                return jsonify([dict(zip(cols, row)) for row in rows])
+            except Exception:
+                continue
+        conn.close()
+        return jsonify([])
+    except Exception:
+        return jsonify([])
+
+@app.route('/api/alerts', methods=['GET'])
+def api_alerts():
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        for table in ['detections', 'detection_results', 'Report']:
+            try:
+                try:
+                    c.execute(f"SELECT * FROM {table} WHERE status='pending' OR status='critical' ORDER BY id DESC LIMIT 20")
+                except Exception:
+                    c.execute(f'SELECT * FROM {table} ORDER BY id DESC LIMIT 20')
+                rows = c.fetchall()
+                cols = [d[0] for d in c.description]
+                conn.close()
+                return jsonify([dict(zip(cols, row)) for row in rows])
+            except Exception:
+                continue
+        conn.close()
+        return jsonify([])
+    except Exception:
+        return jsonify([])
+
+@app.route('/api/alerts/<int:aid>/acknowledge', methods=['POST','OPTIONS'])
+def ack_alert(aid):
+    if request.method == 'OPTIONS':
+        return '', 200
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        updated = False
+        for t in ['detections','alerts']:
+            if t in tables:
+                result = c.execute(f"UPDATE {t} SET status='acknowledged' WHERE id=?", (aid,))
+                if result.rowcount > 0:
+                    updated = True
+                    break
+        conn.commit()
+        conn.close()
+        print(f"Alert {aid} acknowledged: {updated}")
+        return jsonify({'success': True, 'id': aid, 'status': 'acknowledged'})
+    except Exception as e:
+        print(f"Ack error: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/alerts/<int:aid>/resolve', methods=['POST','OPTIONS'])
+def resolve_alert_route(aid):
+    if request.method == 'OPTIONS':
+        return '', 200
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        for t in ['detections','alerts']:
+            if t in tables:
+                result = c.execute(f"UPDATE {t} SET status='resolved' WHERE id=?", (aid,))
+                if result.rowcount > 0:
+                    break
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'id': aid, 'status': 'resolved'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/alerts/<int:aid>/action_taken', methods=['POST','OPTIONS'])
+def action_taken_route(aid):
+    if request.method == 'OPTIONS':
+        return '', 200
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        for t in ['detections','alerts']:
+            if t in tables:
+                result = c.execute(f"UPDATE {t} SET status='action_taken' WHERE id=?", (aid,))
+                if result.rowcount > 0:
+                    break
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'id': aid, 'status': 'action_taken'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/alerts/<int:aid>/forward', methods=['POST','OPTIONS'])
+def forward_alert_route(aid):
+    if request.method == 'OPTIONS':
+        return '', 200
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        for t in ['detections','alerts']:
+            if t in tables:
+                result = c.execute(f"UPDATE {t} SET status='forwarded' WHERE id=?", (aid,))
+                if result.rowcount > 0:
+                    break
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'id': aid, 'status': 'forwarded'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/alerts/<int:aid>/delete', methods=['DELETE','POST','OPTIONS'])
+def delete_alert_route(aid):
+    if request.method == 'OPTIONS':
+        return '', 200
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        for t in ['detections','alerts']:
+            if t in tables:
+                c.execute(f"DELETE FROM {t} WHERE id=?", (aid,))
+                break
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/reports', methods=['GET'])
+def api_reports():
+    try:
+        reports_dir = os.path.join(os.path.dirname(__file__), 'reports')
+        if not os.path.exists(reports_dir):
+            return jsonify([])
+        files = sorted(os.listdir(reports_dir))
+        result = []
+        for i, f in enumerate(files):
+            if f.lower().endswith('.pdf'):
+                result.append({'id': i + 1, 'filename': f, 'path': f'reports/{f}'})
+        return jsonify(result)
+    except Exception as e:
+        return jsonify([])
+
+@app.route('/api/report/<int:rid>/pdf', methods=['GET'])
+def get_report_pdf(rid):
+    try:
+        reports_dir = os.path.join(os.path.dirname(__file__), 'reports')
+        if not os.path.exists(reports_dir):
+            return jsonify({'error':'No reports found'}), 404
+        files = sorted([f for f in os.listdir(reports_dir) if f.lower().endswith('.pdf')])
+        if rid <= len(files) and rid > 0:
+            return send_from_directory(
+                os.path.abspath(reports_dir),
+                files[rid-1],
+                as_attachment=False,
+                mimetype='application/pdf'
+            )
+        return jsonify({'error': 'Report not found'}), 404
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/generate_report', methods=['POST'])
+def generate_report_api():
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+        import io
+        from datetime import datetime
+        
+        data = request.get_json(force=True) or {}
+        detections = data.get('detections', [])
+        image_path = data.get('image_path', '')
+        timestamp = data.get('timestamp', datetime.now().isoformat())
+        
+        user_id = session.get('user_id', 1)
+        username = session.get('user_username', session.get('username', 'Unknown'))
+        
+        buffer = io.BytesIO()
+        c = canvas.Canvas(buffer, pagesize=A4)
+        width, height = A4
+        
+        c.setFillColorRGB(0.05, 0.07, 0.09)
+        c.rect(0, 0, width, height, fill=1)
+        
+        c.setFillColorRGB(0.22, 0.49, 0.93)
+        c.rect(0, height-80, width, 80, fill=1)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont("Helvetica-Bold", 20)
+        c.drawString(40, height-45, "SentinelAI Detection Report")
+        c.setFont("Helvetica", 11)
+        c.drawString(40, height-65, "Weapon Detection System")
+        
+        c.setFillColorRGB(0.88, 0.91, 0.94)
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(40, height-120, "Report Details")
+        
+        c.setFont("Helvetica", 10)
+        c.setFillColorRGB(0.58, 0.64, 0.72)
+        y = height - 145
+        info = [
+          f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+          f"User: {username} (ID: {user_id})",
+          f"Detection Time: {timestamp[:19].replace('T',' ')}",
+          f"Image: {image_path or 'Unknown'}",
+          f"Total Detections: {len(detections)}"
+        ]
+        for line in info:
+          c.drawString(40, y, line)
+          y -= 20
+        
+        y -= 20
+        c.setFillColorRGB(0.88, 0.91, 0.94)
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(40, y, "Detection Results")
+        y -= 25
+        
+        if detections:
+          for i, det in enumerate(detections):
+            weapon = str(det.get('class_name') or det.get('class') or det.get('label') or det.get('weapon_type') or 'Unknown')
+            conf = float(det.get('confidence') or det.get('conf') or 0)
+            if conf <= 1.0: conf = conf * 100
+            
+            c.setFillColorRGB(0.15, 0.20, 0.26)
+            c.rect(40, y-25, width-80, 30, fill=1)
+            c.setFillColorRGB(0.94, 0.27, 0.27)
+            c.rect(40, y-25, 4, 30, fill=1)
+            
+            c.setFillColorRGB(1, 1, 1)
+            c.setFont("Helvetica-Bold", 10)
+            c.drawString(55, y-10, f"{i+1}. {weapon}")
+            c.setFillColorRGB(0.94, 0.27, 0.27)
+            c.setFont("Helvetica-Bold", 10)
+            c.drawString(width-100, y-10, f"{conf:.1f}%")
+            
+            y -= 40
+            if y < 100:
+                c.showPage()
+                y = height - 60
+        else:
+          c.setFillColorRGB(0.13, 0.77, 0.37)
+          c.setFont("Helvetica-Bold", 12)
+          c.drawString(40, y, "✓ No weapons detected - Area is safe")
+        
+        c.setFillColorRGB(0.13, 0.18, 0.27)
+        c.rect(0, 0, width, 40, fill=1)
+        c.setFillColorRGB(0.58, 0.64, 0.72)
+        c.setFont("Helvetica", 9)
+        c.drawString(40, 15, "SentinelAI Weapon Detection System © 2024 - Confidential")
+        c.drawString(width-150, 15, f"Page 1")
+        
+        c.save()
+        buffer.seek(0)
+        
+        reports_dir = os.path.join(os.path.dirname(__file__), 'reports')
+        if not os.path.exists(reports_dir):
+            os.makedirs(reports_dir)
+        filename = f"report_{user_id}_{int(datetime.now().timestamp())}.pdf"
+        filepath = os.path.join(reports_dir, filename)
+        with open(filepath, 'wb') as f:
+            f.write(buffer.getvalue())
+        
+        buffer.seek(0)
+        from flask import send_file
+        return send_file(
+          buffer,
+          mimetype='application/pdf',
+          as_attachment=False,
+          download_name=filename
+        )
+        
+    except Exception as e:
+        print(f"Report error: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Flask app exposing yolov8 models")
     parser.add_argument("--port", default=5000, type=int, help="port number")
@@ -1913,4 +2528,5 @@ if __name__ == "__main__":
     #model = torch.hub.load('.', 'custom','best.pt', source='local')
     model = YOLO('best.pt')
     init_admin_db()
+    init_db()
     app.run(host="0.0.0.0", port=args.port) 

@@ -625,7 +625,7 @@ def generate_incident_report(incident_id):
 
 def record_incident_alert(weapon_type, confidence, source='image', location='Upload', user_id=None,
                           frame=None, camera_id=None, detected_at=None, chunk_started_at=None,
-                          chunk_ended_at=None, source_filename=None):
+                          chunk_ended_at=None, source_filename=None, username=None):
     if not weapon_type or str(weapon_type).strip().lower() == 'no weapon':
         return None
 
@@ -634,8 +634,12 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
 
     detected_at = detected_at or iso_now()
     metadata = resolve_camera_metadata(camera_id=camera_id or source_filename or location, location=location)
-    username = session.get('username') or session.get('user_username') or 'guest'
+    username = username or session.get('username') or session.get('user_username') or 'guest'
     confidence_value = round(float(confidence or 0), 2)
+    source_name = str(source or 'image').strip().lower()
+    assigned_authority = metadata['authority_username']
+    if source_name in ['webcam', 'live', 'livecam']:
+        assigned_authority = 'police'
 
     conn = get_db()
     conn.row_factory = sqlite3.Row
@@ -690,7 +694,7 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                     metadata['camera_id'],
                     metadata['camera_location'],
                     metadata['zone_name'],
-                    metadata['authority_username'],
+                    assigned_authority,
                     detected_at,
                     detected_at,
                     int(user_id or 0),
@@ -716,6 +720,7 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                 UPDATE incidents
                 SET confidence = ?,
                     max_confidence = CASE WHEN COALESCE(max_confidence, 0) > ? THEN max_confidence ELSE ? END,
+                    assigned_authority = CASE WHEN ? IN ('webcam', 'live', 'livecam') THEN 'police' ELSE assigned_authority END,
                     last_detected_at = ?,
                     detection_count = COALESCE(detection_count, 0) + 1,
                     timeline_json = ?,
@@ -728,6 +733,7 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                     confidence_value,
                     confidence_value,
                     confidence_value,
+                    source_name,
                     detected_at,
                     updated_timeline,
                     chunk_started_at,
@@ -805,7 +811,8 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
 
 
 def save_detection(weapon_type, confidence, image_path=None, output_path=None, source="image", location="Upload", user_id=None,
-                   frame=None, camera_id=None, detected_at=None, chunk_started_at=None, chunk_ended_at=None):
+                   frame=None, camera_id=None, detected_at=None, chunk_started_at=None, chunk_ended_at=None,
+                   username=None):
     """Save a single weapon detection to the detections table for the alerts/history pages."""
     try:
         if user_id is None:
@@ -822,7 +829,8 @@ def save_detection(weapon_type, confidence, image_path=None, output_path=None, s
             detected_at=detected_at,
             chunk_started_at=chunk_started_at,
             chunk_ended_at=chunk_ended_at,
-            source_filename=image_path
+            source_filename=image_path,
+            username=username
         )
         conn = get_db()
         c = conn.cursor()
@@ -1115,6 +1123,7 @@ def generate(username='guest', role='UNKNOWN', user_id=None):
                         source="webcam",
                         location="Live Camera",
                         user_id=user_id,
+                        username=username,
                         frame=frame,
                         camera_id='LIVE_WEBCAM',
                         detected_at=iso_now()
@@ -1240,17 +1249,36 @@ def api_login():
                     (user[0],)
                 )
                 conn.commit()
+                session.pop('is_admin_logged_in', None)
+                session.pop('admin_username', None)
+                session.pop('is_user_logged_in', None)
+                session.pop('user_username', None)
+                session.pop('user_role', None)
                 session.permanent = True
                 session['user_id']   = user[0]
                 session['username']  = user[2]
                 session['role']      = actual_role
                 session['full_name'] = user[1]
+                if actual_role == 'admin':
+                    session['is_admin_logged_in'] = True
+                    session['admin_username'] = user[2]
+                else:
+                    session['is_user_logged_in'] = True
+                    session['user_username'] = user[2]
+                    session['user_role'] = actual_role.upper()
+
+                redirect_url = {
+                    'admin': url_for('admin_dash'),
+                    'police': url_for('police_dash'),
+                    'user': url_for('user_dashboard'),
+                }.get(actual_role, url_for('index', tab='login'))
                 print(f"Login SUCCESS: {user[2]} as {actual_role}")
                 return jsonify({
                     'success':   True,
                     'role':      actual_role,
                     'username':  user[2],
-                    'full_name': user[1]
+                    'full_name': user[1],
+                    'redirect_url': redirect_url
                 })
 
             # Wrong password or role
@@ -1546,6 +1574,19 @@ def user_logout():
     return redirect(url_for('index', tab='login'))
 
 
+def sync_user_session():
+    username = session.get('user_username') or session.get('username')
+    role = str(session.get('user_role') or session.get('role') or '').strip().upper()
+
+    if username and role in ['USER', 'POLICE']:
+        session['is_user_logged_in'] = True
+        session['user_username'] = username
+        session['user_role'] = role
+        return role
+
+    return ''
+
+
 def build_police_dashboard_data():
     alerts = fetch_incident_feed('police', alerts_only=True, limit=50)
     events = fetch_incident_feed('police', alerts_only=False, limit=50)
@@ -1554,9 +1595,10 @@ def build_police_dashboard_data():
 
 
 def police_access_guard():
+    role = sync_user_session()
     if not session.get('is_user_logged_in'):
         return redirect(url_for('index', tab='login'))
-    if session.get('user_role') != 'POLICE':
+    if role != 'POLICE':
         return redirect(url_for('user_dashboard'))
     return None
 
@@ -1627,15 +1669,17 @@ def police_livecam():
     if guard:
         return guard
 
+    start_camera = request.args.get('start') == '1'
     total_alerts, critical_alerts, _, _ = build_police_dashboard_data()
-    runtime_error = get_detection_runtime_error()
-    webcam_error = None if runtime_error else get_webcam_access_error()
+    runtime_error = get_detection_runtime_error() if start_camera else None
+    webcam_error = None if (not start_camera or runtime_error) else get_webcam_access_error()
     return render_template(
         'police/police-livecam.html',
         username=session.get('user_username', 'police'),
         role=session.get('user_role', 'POLICE'),
         total_alerts=total_alerts,
         critical_alerts=critical_alerts,
+        start_camera=start_camera,
         detection_error='Live detection is currently unavailable.' if (runtime_error or webcam_error) else None,
         detection_details=runtime_error or webcam_error,
         report_details=None,
@@ -1700,6 +1744,9 @@ def police_stop():
             role=role,
             total_alerts=total_alerts,
             critical_alerts=critical_alerts,
+            start_camera=False,
+            detection_error='Live detection is currently unavailable.',
+            detection_details='No webcam session data available.',
             report_details=None,
             download_endpoint='download_police_report',
             active_page='livecam'
@@ -1754,6 +1801,9 @@ def police_stop():
         role=role,
         total_alerts=total_alerts,
         critical_alerts=critical_alerts,
+        start_camera=False,
+        detection_error=None,
+        detection_details=None,
         report_details=report_details,
         download_endpoint='download_police_report',
         active_page='livecam'
@@ -1818,15 +1868,18 @@ def download_police_report(history_id):
 
 @app.route('/user')
 def user_dashboard():
+    current_role = sync_user_session()
     if not session.get('is_user_logged_in'):
         return redirect(url_for('index', tab='login'))
-    if session.get('user_role') != 'USER':
-        return redirect(url_for('image'))
+    if current_role == 'POLICE':
+        return redirect(url_for('police_dash'))
+    if current_role and current_role != 'USER':
+        return redirect(url_for('index', tab='login'))
 
     return render_template(
         'user/dash.html',
         username=session.get('user_username', 'user'),
-        role=session.get('user_role', 'USER'),
+        role=current_role or 'USER',
         active_page='dashboard',
         total_scans=0,
         total_alerts=0,
@@ -1840,7 +1893,7 @@ def user_dashboard():
 
 @app.route('/user/image')
 def user_image():
-    if not session.get('is_user_logged_in'):
+    if not sync_user_session():
         return redirect(url_for('index', tab='login'))
     return render_template(
         'user/image.html',
@@ -1852,7 +1905,7 @@ def user_image():
 
 @app.route('/user/video')
 def user_video():
-    if not session.get('is_user_logged_in'):
+    if not sync_user_session():
         return redirect(url_for('index', tab='login'))
     return render_template(
         'user/video.html',
@@ -1864,7 +1917,7 @@ def user_video():
 
 @app.route('/user/live')
 def user_live():
-    if not session.get('is_user_logged_in'):
+    if not sync_user_session():
         return redirect(url_for('index', tab='login'))
     return render_template(
         'user/live.html',
@@ -1876,7 +1929,7 @@ def user_live():
 
 @app.route('/user/alerts')
 def user_alerts():
-    if not session.get('is_user_logged_in'):
+    if not sync_user_session():
         return redirect(url_for('index', tab='login'))
     return render_template(
         'user/chart.html',
@@ -1888,7 +1941,7 @@ def user_alerts():
 
 @app.route('/user/history')
 def user_history():
-    if not session.get('is_user_logged_in'):
+    if not sync_user_session():
         return redirect(url_for('index', tab='login'))
 
     username = session.get('user_username', 'user')
@@ -2673,17 +2726,19 @@ def predict_img():
 
 @app.route('/webcam')
 def webcam():
-    runtime_error = get_detection_runtime_error()
-    webcam_error = None if runtime_error else get_webcam_access_error()
+    sync_user_session()
+    start_camera = request.args.get('start') == '1'
     return render_template(
         'webcam.html',
-        detection_error='Live detection is currently unavailable.' if (runtime_error or webcam_error) else None,
-        detection_details=runtime_error or webcam_error
+        start_camera=start_camera,
+        detection_error=None,
+        detection_details=None
     )
 
 
 @app.route('/video_feed')
 def video_feed():
+    sync_user_session()
     username = session.get('user_username', 'guest')
     role = session.get('user_role', 'UNKNOWN')
     user_id = session.get('user_id')
@@ -2707,6 +2762,7 @@ def video_feed():
 
 @app.route('/stop', methods=['POST'])
 def stop():
+    sync_user_session()
     global terminate_flag
     terminate_flag = True
 
@@ -2723,7 +2779,7 @@ def stop():
 
     if not stats:
         flash('No webcam session data available for report generation.', 'error')
-        return render_template('webcam.html')
+        return render_template('webcam.html', start_camera=False)
 
     report_time = datetime.datetime.now()
     report_filename, report_path = create_pdf_report(
@@ -2768,7 +2824,13 @@ def stop():
 
     webcam_session_stats.pop(username, None)
 
-    return render_template('webcam.html', report_details=report_details)
+    return render_template(
+        'webcam.html',
+        start_camera=False,
+        detection_error=None,
+        detection_details=None,
+        report_details=report_details
+    )
     
 def build_chart_data(filtered_username=None):
     conn = get_db()

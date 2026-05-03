@@ -19,8 +19,7 @@
         <div class="text-xs text-red-300 mt-2 break-words">{{ detection_details }}</div>
         {% endif %}
       </div>
-      {% else %}
-
+      {% elif start_camera %}
       <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-3">
         <img src="{{ url_for('video_feed') }}" alt="Webcam Feed" class="w-full rounded">
       </div>
@@ -28,6 +27,14 @@
       <form action="/stop" method="POST" class="mt-4">
         <button class="px-4 py-2 rounded bg-red-600 hover:bg-red-500 text-sm font-semibold" type="submit">Stop</button>
       </form>
+      {% else %}
+      <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-6 text-center">
+        <p class="text-lg font-semibold text-white">Camera is idle</p>
+        <p class="text-sm text-gray-400 mt-2">Start live monitoring only when you want to use the webcam.</p>
+        <a href="{{ url_for('webcam', start=1) }}" class="inline-block mt-4 px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">
+          Start Camera
+        </a>
+      </div>
       {% endif %}
 
       {% if report_details %}

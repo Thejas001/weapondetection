@@ -679,14 +679,8 @@
         btn.textContent = '✓ Redirecting...';
         btn.style.background =
           'linear-gradient(135deg,#16a34a,#15803d)';
-        const host = window.location.hostname;
-        const urls = {
-          admin:  `http://${host}:3001/dashboard`,
-          police: `http://${host}:3002/dashboard`,
-          user:   `http://${host}:3003/dashboard`
-        };
         setTimeout(() => {
-          window.location.href = urls[data.role];
+          window.location.href = data.redirect_url || '/';
         }, 800);
       } else {
         showMsg(

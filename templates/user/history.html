@@ -3,8 +3,8 @@
 {% block mobile_title %}History{% endblock %}
 {% block content %}
 <div class="bg-gray-900 border border-gray-700 rounded-xl p-5">
-    <h2 class="text-xl font-semibold">PDF Report History</h2>
-    <p class="text-sm text-gray-400 mt-1">All generated image detection reports for this user.</p>
+    <h2 class="text-xl font-semibold">Detection History</h2>
+    <p class="text-sm text-gray-400 mt-1">All saved image, video, and live-camera detections for this user.</p>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
@@ -21,10 +21,10 @@
             <thead class="bg-gray-800 text-gray-200">
                 <tr>
                     <th class="text-left px-3 py-2">Date/Time</th>
-              <th class="text-left px-3 py-2">Type</th>
+                    <th class="text-left px-3 py-2">Type</th>
                     <th class="text-left px-3 py-2">Source</th>
                     <th class="text-left px-3 py-2">Status</th>
-                    <th class="text-left px-3 py-2">Detections</th>
+                    <th class="text-left px-3 py-2">Detected Items</th>
                     <th class="text-left px-3 py-2">Report</th>
                 </tr>
             </thead>
@@ -32,7 +32,7 @@
                 {% for item in history_items %}
                 <tr class="border-t border-gray-800">
                     <td class="px-3 py-2">{{ item.created_at }}</td>
-                  <td class="px-3 py-2">{{ item.source_type }}</td>
+                    <td class="px-3 py-2">{{ item.source_type }}</td>
                     <td class="px-3 py-2">{{ item.source_filename }}</td>
                     <td class="px-3 py-2">
                         {% if item.detected %}
@@ -41,14 +41,34 @@
                           <span class="px-2 py-1 rounded text-xs bg-green-500/20 border border-green-500/30 text-green-300">No Weapon</span>
                         {% endif %}
                     </td>
-                    <td class="px-3 py-2">{{ item.detection_count }}</td>
+                    <td class="px-3 py-2">
+                        {% if item.detection_summary %}
+                          <div class="space-y-1">
+                            {% for det in item.detection_summary %}
+                              <div class="text-xs rounded bg-gray-800 px-2 py-1">
+                                {{ det.class_name }}
+                                {% if det.count is defined %}
+                                  | Count: {{ det.count }}
+                                {% endif %}
+                                {% if det.max_confidence is defined %}
+                                  | Max: {{ det.max_confidence }}%
+                                {% elif det.confidence is defined %}
+                                  | Confidence: {{ det.confidence }}%
+                                {% endif %}
+                              </div>
+                            {% endfor %}
+                          </div>
+                        {% else %}
+                          <span class="text-gray-400 text-xs">No detected items</span>
+                        {% endif %}
+                    </td>
                     <td class="px-3 py-2">
                         <a href="{{ url_for('download_user_report', history_id=item.id) }}" class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold">Download PDF</a>
                     </td>
                 </tr>
                 {% else %}
                 <tr>
-                  <td colspan="6" class="px-3 py-4 text-gray-400">No PDF reports generated yet. Run image or video detection first.</td>
+                  <td colspan="6" class="px-3 py-4 text-gray-400">No detection history yet. Run image, video, or live detection first.</td>
                 </tr>
                 {% endfor %}
             </tbody>

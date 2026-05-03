@@ -43,13 +43,13 @@ start "Flask Backend" /D "%ROOT%" "%PYTHON_CMD%" app.py --port 5000
 timeout /t 5 /nobreak > nul
 
 echo [2/4] Starting Admin panel on port 3001...
-start "Admin Panel" cmd /k "cd /d "%ROOT%ui mockup+dummydata\admin" && set TURBOPACK=false && npm run dev"
+start "Admin Panel" /D "%ROOT%ui mockup+dummydata\admin" cmd /k "set TURBOPACK=false && .\node_modules\.bin\next.cmd dev --hostname 0.0.0.0 --webpack -p 3001"
 
 echo [3/4] Starting Police panel on port 3002...
-start "Police Panel" cmd /k "cd /d "%ROOT%ui mockup+dummydata\police" && set TURBOPACK=false && npm run dev"
+start "Police Panel" /D "%ROOT%ui mockup+dummydata\police" cmd /k "set TURBOPACK=false && .\node_modules\.bin\next.cmd dev --hostname 0.0.0.0 --webpack -p 3002"
 
 echo [4/4] Starting User panel on port 3003...
-start "User Panel" cmd /k "cd /d "%ROOT%ui mockup+dummydata\user" && set TURBOPACK=false && npm run dev"
+start "User Panel" /D "%ROOT%ui mockup+dummydata\user" cmd /k "set TURBOPACK=false && .\node_modules\.bin\next.cmd dev --hostname 0.0.0.0 --webpack -p 3003"
 
 timeout /t 10 /nobreak > nul
 echo.

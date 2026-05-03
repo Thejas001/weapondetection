@@ -445,7 +445,7 @@
       <div class="hero-badge">Live Threat Detection</div>
       <h1>Security should not wait for <span>humans.</span></h1>
       <p class="hero-sub">AI-powered monitoring for images, videos, and live webcam feeds with fast detection and evidence-ready outputs.</p>
-      <a href="http://localhost:3001" class="btn-cta">Admin Login</a>
+      <a href="http://localhost:3001/login" class="btn-cta">Admin Login</a>
     </div>
 
     <div class="auth-card fade-in" id="dashboard" style="transition-delay:.12s">
@@ -466,16 +466,16 @@
 
       <div class="auth-form active" id="form-login">
         <div class="auth-title">User Login</div>
-        <div class="auth-subtitle">Login after admin approval</div>
+        <!-- <div class="auth-subtitle">Login after admin approval</div> -->
         <form id="loginForm" autocomplete="on">
-          <div class="form-group">
+          <!-- <div class="form-group">
             <label>Role</label>
-            <select name="role" id="login-role" required>
+            <select name="role" id="loginRole" required>
               <option value="user" selected>USER</option>
               <option value="police">POLICE</option>
               <option value="admin">ADMIN</option>
             </select>
-          </div>
+          </div> -->
           <div class="form-group">
             <label>Username</label>
             <input type="text" name="username" placeholder="Enter username" required>
@@ -504,13 +504,7 @@
             <label>Confirm Password</label>
             <input type="password" name="confirm_password" placeholder="Confirm Password" required>
           </div>
-          <div class="form-group">
-            <label>Role</label>
-            <select name="role" required>
-              <option value="police">POLICE</option>
-              <option value="user" selected>USER</option>
-            </select>
-          </div>
+        
           <button type="submit" class="btn-submit">Register</button>
         </form>
       </div>
@@ -653,89 +647,121 @@
 
     draw();
 
-  // LOGIN
+  // LOGIN SUBMIT
   document.getElementById('loginForm')
-    .addEventListener('submit', async function(e) {
-      e.preventDefault();
-      const username = this.querySelector('[name=username]').value.trim();
-      const password = this.querySelector('[name=password]').value;
-      const role = this.querySelector('[name=role]').value;
-      const btn = this.querySelector('.btn-submit');
-      btn.textContent = 'Logging in...';
-      btn.disabled = true;
-      try {
-        const res = await fetch('/api/login', {
+  .addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const btn = this.querySelector('.btn-submit');
+    const username =
+      this.querySelector('[name=username]').value.trim();
+    const password =
+      this.querySelector('[name=password]').value;
+    const role = 'user';
+    btn.textContent = 'Logging in...';
+    btn.disabled = true;
+    console.log("Sending login:", { username, password, role });
+    try {
+      const res = await fetch(
+        '/api/login',
+        {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json'
+          },
           credentials: 'include',
-          body: JSON.stringify({username, password, role})
-        });
-        const data = await res.json();
-        if (data.success) {
-          btn.textContent = '✓ Redirecting...';
-          btn.style.background = 'linear-gradient(135deg,#16a34a,#15803d)';
-          const urls = {
-            admin:  'http://localhost:3001',
-            police: 'http://localhost:3002',
-            user:   'http://localhost:3003'
-          };
-          setTimeout(() => {
-            window.location.href = urls[data.role];
-          }, 1500);
-        } else {
-          showMsg(data.error || 'Invalid credentials', 'error');
-          btn.textContent = 'Login';
-          btn.disabled = false;
+          body: JSON.stringify({
+            username, password, role
+          })
         }
-      } catch(err) {
-        showMsg('Cannot reach Flask. Run python app.py first.', 'error');
+      );
+      const data = await res.json();
+      if (data.success) {
+        btn.textContent = '✓ Redirecting...';
+        btn.style.background =
+          'linear-gradient(135deg,#16a34a,#15803d)';
+        const host = window.location.hostname;
+        const urls = {
+          admin:  `http://${host}:3001/dashboard`,
+          police: `http://${host}:3002/dashboard`,
+          user:   `http://${host}:3003/dashboard`
+        };
+        setTimeout(() => {
+          window.location.href = urls[data.role];
+        }, 800);
+      } else {
+        showMsg(
+          data.error || 'Invalid credentials',
+          'error'
+        );
         btn.textContent = 'Login';
         btn.disabled = false;
       }
-    });
+    } catch(err) {
+      showMsg(
+        'Cannot reach server. Start python app.py first.',
+        'error'
+      );
+      btn.textContent = 'Login';
+      btn.disabled = false;
+    }
+  });
 
-  // REGISTER
+  // REGISTER SUBMIT
   document.getElementById('registerForm')
-    .addEventListener('submit', async function(e) {
-      e.preventDefault();
-      const username = this.querySelector('[name=username]').value.trim();
-      const password = this.querySelector('[name=password]').value;
-      const confirm  = this.querySelector('[name=confirm_password]').value;
-      const role     = this.querySelector('[name=role]').value;
-      if (password !== confirm) {
-        showMsg('Passwords do not match', 'error');
-        return;
-      }
-      const btn = this.querySelector('.btn-submit');
-      btn.textContent = 'Registering...';
-      btn.disabled = true;
-      try {
-        const res = await fetch('/api/register', {
+  .addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const btn = this.querySelector('.btn-submit');
+    const username =
+      this.querySelector('[name=username]').value.trim();
+    const password =
+      this.querySelector('[name=password]').value;
+    const confirm =
+      this.querySelector('[name=confirm_password]').value;
+    const role = 'user';
+    if (password !== confirm) {
+      showMsg('Passwords do not match', 'error');
+      return;
+    }
+    btn.textContent = 'Registering...';
+    btn.disabled = true;
+    try {
+      const res = await fetch(
+        '/api/register',
+        {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json'
+          },
           credentials: 'include',
           body: JSON.stringify({
             username, password, role,
             full_name: username,
             email: username + '@sentinel.local'
           })
-        });
-        const data = await res.json();
-        if (data.success) {
-          showMsg('Registered successfully! Please login.', 'success');
-          setTimeout(() => switchTab('login'), 1500);
-        } else {
-          showMsg(data.error || 'Registration failed', 'error');
         }
-      } catch(err) {
-        showMsg('Cannot reach Flask server.', 'error');
-      } finally {
-        btn.textContent = 'Register';
-        btn.disabled = false;
+      );
+      const data = await res.json();
+      if (data.success) {
+        showMsg(
+          'Registered! Please login.',
+          'success'
+        );
+        setTimeout(() => switchTab('login'), 1500);
+      } else {
+        showMsg(
+          data.error || 'Registration failed',
+          'error'
+        );
       }
-    });
+    } catch(err) {
+      showMsg('Cannot reach server.', 'error');
+    } finally {
+      btn.textContent = 'Register';
+      btn.disabled = false;
+    }
+  });
 
-  // FLASH MSG HELPER
+  // MESSAGE HELPER
   function showMsg(msg, type) {
     let el = document.querySelector('.auth-messages');
     if (!el) {
@@ -743,8 +769,9 @@
       el.className = 'auth-messages';
       document.getElementById('dashboard').prepend(el);
     }
-    el.innerHTML = 
-      `<li class="auth-message ${type}">${msg}</li>`;
+    el.innerHTML =
+      '<li class="auth-message ' + type + '">'
+      + msg + '</li>';
     setTimeout(() => { el.innerHTML = ''; }, 4000);
   }
   </script>

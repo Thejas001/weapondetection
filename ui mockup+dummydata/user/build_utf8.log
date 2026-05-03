@@ -1,0 +1,50 @@
+﻿
+> my-project@0.1.0 build
+> next build
+
+Γû▓ Next.js 16.1.6 (Turbopack)
+
+  Creating an optimized production build ...
+Γ£ô Compiled successfully in 4.1s
+  Skipping validation of types
+  Collecting page data using 11 workers ...
+  Generating static pages using 11 workers (0/10) ...
+node.exe : Error occurred 
+prerendering page 
+"/login". Read more: https
+://nextjs.org/docs/message
+s/prerender-error
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo        
+      : NotSpecified: (E  
+  rror occurred ...prer   
+ ender-error:String) [    
+], RemoteException
+    + FullyQualifiedError 
+   Id : NativeCommandErr  
+  or
+ 
+ReferenceError: window is 
+not defined
+    at d (C:\Users\ASUS\Do
+wnloads\Dataset Weapon 
+Detection\Dataset Weapon 
+Detection\ui mockup+dummyd
+ata\user\.next\server\chun
+ks\ssr\[root-of-the-server
+]__48806fe3._.js:1:3752) {
+  digest: '2012926258'
+}
+Export encountered an 
+error on /login/page: 
+/login, exiting the build.
+Γ¿» Next.js build worker 
+exited with code: 1 and 
+signal: null

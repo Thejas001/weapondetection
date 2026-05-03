@@ -18,6 +18,15 @@
         <button type="submit" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Upload</button>
       </form>
 
+      {% if detection_error %}
+      <div class="mt-6 bg-red-950 border border-red-800 rounded-lg p-4">
+        <div class="text-sm font-semibold text-red-200">{{ detection_error }}</div>
+        {% if detection_details %}
+        <div class="text-xs text-red-300 mt-2 break-words">{{ detection_details }}</div>
+        {% endif %}
+      </div>
+      {% endif %}
+
       {% if detection_results %}
       <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-3">
         <img src="data:image/png;base64,{{ detection_results }}" alt="Detection Result" class="w-full rounded"/>

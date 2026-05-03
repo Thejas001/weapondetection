@@ -1,14 +1,18 @@
-
 import argparse
+import csv
 import io
 import sqlite3
 import json
 from PIL import Image
 import datetime
-import torch
+try:
+    import torch
+    TORCH_IMPORT_ERROR = None
+except Exception as exc:
+    torch = None
+    TORCH_IMPORT_ERROR = exc
 import cv2
 import numpy as np
-import tensorflow as tf
 from re import DEBUG, sub
 from flask import (Flask, render_template, request, redirect, send_file, url_for, Response, session, get_flashed_messages, jsonify, send_from_directory)
 from werkzeug.utils import secure_filename, send_from_directory
@@ -20,9 +24,21 @@ import requests
 import shutil
 import time
 import glob
-from ultralytics import YOLO
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
+import uuid
+try:
+    from ultralytics import YOLO
+    YOLO_IMPORT_ERROR = None
+except Exception as exc:
+    YOLO = None
+    YOLO_IMPORT_ERROR = exc
+try:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    REPORTLAB_IMPORT_ERROR = None
+except ModuleNotFoundError as exc:
+    A4 = None
+    canvas = None
+    REPORTLAB_IMPORT_ERROR = exc
 from flask import Flask, flash, request, render_template, redirect
 from werkzeug.utils import secure_filename
 from PIL import Image
@@ -31,18 +47,21 @@ import os
 import io
 import base64
 
-from ultralytics import YOLO
-
-
-model = YOLO(model = 'best.pt')
+model = None
+MODEL_LOAD_ERROR = None
 # OPENCV_LOG_LEVEL=DEBUG, OPENCV_VIDEOIO_DEBUG=1
 ALLOWED_EXTENSIONS = set(['jpg', 'jpeg', 'png'])
 PORT_NUMBER = 5000
 ADMIN_DB_PATH = os.path.join(os.path.dirname(__file__), 'admin.sqlite3')
 REPORTS_DIR = os.path.join(os.path.dirname(__file__), 'reports')
+EVIDENCE_DIR = os.path.join(os.path.dirname(__file__), 'static', 'evidence')
 TRAIN_IMAGES_DIR = os.path.join(os.path.dirname(__file__), 'model', 'data', 'images', 'train')
 terminate_flag = False
 webcam_session_stats = {}
+VIDEO_CHUNK_SECONDS = 15
+ALERT_COALESCE_SECONDS = 30
+ALERT_ESCALATION_SECONDS = 30
+MAX_EVIDENCE_FRAMES = 4
 
 from datetime import timedelta
 app = Flask(__name__)
@@ -55,20 +74,118 @@ def after_request(response):
     return response
 
 from flask_cors import CORS
-CORS(app,
-  supports_credentials=True,
-  origins=[
-    "http://localhost:3001",
-    "http://localhost:3002",
-    "http://localhost:3003",
-    "http://localhost:5000"
-  ]
-)
+origins = [
+    "http://localhost:5000", "http://127.0.0.1:5000", "http://192.168.0.120:5000",
+    "http://localhost:3001", "http://127.0.0.1:3001", "http://192.168.0.120:3001",
+    "http://localhost:3002", "http://127.0.0.1:3002", "http://192.168.0.120:3002",
+    "http://localhost:3003", "http://127.0.0.1:3003", "http://192.168.0.120:3003"
+]
+CORS(app, supports_credentials=True, origins=origins)
 app.secret_key = "sentinelai-weapon-2024"
 app.permanent_session_lifetime = timedelta(hours=24)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = False
 app.config['SESSION_COOKIE_HTTPONLY'] = True
+
+
+def ensure_reportlab():
+    if REPORTLAB_IMPORT_ERROR is not None:
+        raise RuntimeError(
+            "PDF report generation requires the 'reportlab' package. "
+            "Install backend dependencies with 'pip install -r requirements.txt' "
+            "inside a working virtual environment."
+        ) from REPORTLAB_IMPORT_ERROR
+
+
+def wants_json_response():
+    accept_header = (request.headers.get('Accept') or '').lower()
+    return 'application/json' in accept_header or bool(request.args.get('json'))
+
+
+def detection_error_response(message, status_code=500, details=None):
+    payload = {
+        'success': False,
+        'error': message
+    }
+    if details:
+        payload['details'] = details
+
+    if wants_json_response():
+        return jsonify(payload), status_code
+
+    flash(message, 'error')
+    return render_template('image.html', detection_error=message, detection_details=details), status_code
+
+
+def render_detection_template(template_name, status_code=200, **context):
+    if wants_json_response():
+        payload = {
+            'success': False
+        }
+        if context.get('detection_error'):
+            payload['error'] = context['detection_error']
+        if context.get('detection_details'):
+            payload['details'] = context['detection_details']
+        if context.get('report_details') is not None:
+            payload['report_details'] = context['report_details']
+        return jsonify(payload), status_code
+
+    if context.get('detection_error'):
+        flash(context['detection_error'], 'error')
+    return render_template(template_name, **context), status_code
+
+
+def get_detection_model():
+    global model, MODEL_LOAD_ERROR
+
+    if model is not None:
+        return model
+
+    import_error = TORCH_IMPORT_ERROR or YOLO_IMPORT_ERROR
+    if import_error is not None:
+        raise RuntimeError(
+            "Weapon detection is unavailable because the ML runtime could not be imported. "
+            f"Original error: {import_error}"
+        ) from import_error
+
+    try:
+        model = YOLO('best.pt')
+        MODEL_LOAD_ERROR = None
+        return model
+    except Exception as exc:
+        MODEL_LOAD_ERROR = exc
+        raise RuntimeError(
+            "Weapon detection model failed to load. "
+            f"Original error: {exc}"
+        ) from exc
+
+
+def get_detection_runtime_error():
+    try:
+        get_detection_model()
+        return None
+    except Exception as exc:
+        details = str(exc)
+        if 'torch_python.dll' in details or 'ML runtime could not be imported' in details:
+            details = (
+                f"{details} "
+                "The selected Python environment cannot load PyTorch. "
+                "Restart the app with a working virtual environment or reinstall the backend dependencies."
+            )
+        return details
+
+
+def get_webcam_access_error(camera_index=0):
+    cap = cv2.VideoCapture(camera_index)
+    try:
+        if not cap.isOpened():
+            return (
+                "Unable to access the webcam. "
+                "Close other apps using the camera, check Windows camera permissions, and retry."
+            )
+        return None
+    finally:
+        cap.release()
 
 
 def get_db():
@@ -217,6 +334,7 @@ def extract_detection_details(result):
 
 
 def create_pdf_report(source_type, username, role, source_filename, detections, report_time, extra_lines=None):
+    ensure_reportlab()
     os.makedirs(REPORTS_DIR, exist_ok=True)
     timestamp = report_time.strftime('%Y%m%d_%H%M%S')
     safe_user = re.sub(r'[^a-zA-Z0-9_-]', '_', username)
@@ -291,23 +409,438 @@ def create_pdf_report(source_type, username, role, source_filename, detections, 
     return report_filename, report_path
 
 
-def save_detection(weapon_type, confidence, image_path=None, output_path=None, source="image", location="Upload"):
+def parse_json_list(raw_value):
+    if not raw_value:
+        return []
+    if isinstance(raw_value, list):
+        return raw_value
+    try:
+        parsed = json.loads(raw_value)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def iso_now():
+    return datetime.datetime.now().isoformat(timespec='seconds')
+
+
+def safe_slug(value, fallback='item'):
+    normalized = re.sub(r'[^a-zA-Z0-9_-]+', '-', str(value or '')).strip('-').lower()
+    return normalized or fallback
+
+
+def ensure_dir(path):
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def public_path_from_absolute(path_value):
+    if not path_value:
+        return ''
+    rel_path = os.path.relpath(path_value, os.path.dirname(__file__)).replace('\\', '/')
+    return f'/{rel_path}'
+
+
+def save_evidence_frame(frame, incident_external_id, frame_label):
+    if frame is None:
+        return '', ''
+
+    evidence_folder = ensure_dir(os.path.join(EVIDENCE_DIR, safe_slug(incident_external_id, 'incident')))
+    filename = f"{safe_slug(frame_label, 'frame')}_{uuid.uuid4().hex[:8]}.jpg"
+    absolute_path = os.path.join(evidence_folder, filename)
+    success, encoded = cv2.imencode('.jpg', frame)
+    if not success:
+        return '', ''
+    with open(absolute_path, 'wb') as evidence_file:
+        evidence_file.write(encoded.tobytes())
+    return absolute_path, public_path_from_absolute(absolute_path)
+
+
+def resolve_camera_metadata(camera_id=None, location=None):
+    raw_camera = camera_id or location or 'camera-default'
+    raw_location = location or camera_id or 'Unknown location'
+    zone_name = 'Central Zone'
+    authority = 'police'
+
+    conn = get_db()
+    try:
+        row = conn.execute(
+            '''
+            SELECT camera_id, camera_name, zone_name, authority_username
+            FROM camera_zones
+            WHERE LOWER(camera_id) = LOWER(?)
+               OR LOWER(camera_name) = LOWER(?)
+            LIMIT 1
+            ''',
+            (str(raw_camera), str(raw_location))
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row:
+        raw_camera = row['camera_id'] or raw_camera
+        raw_location = row['camera_name'] or raw_location
+        zone_name = row['zone_name'] or zone_name
+        authority = row['authority_username'] or authority
+
+    return {
+        'camera_id': str(raw_camera),
+        'camera_location': str(raw_location),
+        'zone_name': str(zone_name),
+        'authority_username': str(authority)
+    }
+
+
+def append_timeline_event(existing_timeline, status, note, event_time=None, actor='system'):
+    timeline = parse_json_list(existing_timeline)
+    timeline.append({
+        'time': event_time or iso_now(),
+        'status': status,
+        'actor': actor,
+        'note': note
+    })
+    return json.dumps(timeline[-25:])
+
+
+def generate_incident_report(incident_id):
+    conn = get_db()
+    incident_row = conn.execute(
+        'SELECT * FROM incidents WHERE id = ?',
+        (incident_id,)
+    ).fetchone()
+    if incident_row is None:
+        conn.close()
+        raise FileNotFoundError('Incident not found')
+
+    evidence_rows = conn.execute(
+        '''
+        SELECT frame_public_path, captured_at, confidence
+        FROM incident_evidence
+        WHERE incident_id = ?
+        ORDER BY id ASC
+        ''',
+        (incident_id,)
+    ).fetchall()
+    conn.close()
+
+    report_time = datetime.datetime.now()
+    report_filename = f"incident_{incident_row['external_id']}_{report_time.strftime('%Y%m%d_%H%M%S')}.pdf"
+    report_path = os.path.join(ensure_dir(REPORTS_DIR), report_filename)
+
+    ensure_reportlab()
+    pdf = canvas.Canvas(report_path, pagesize=A4)
+    page_width, page_height = A4
+    y = page_height - 40
+
+    def new_page():
+        nonlocal y
+        pdf.showPage()
+        y = page_height - 40
+        pdf.setFont('Helvetica', 10)
+
+    pdf.setFont('Helvetica-Bold', 16)
+    pdf.drawString(40, y, 'Sentinel AI Incident Report')
+    y -= 24
+
+    pdf.setFont('Helvetica', 10)
+    metadata_lines = [
+        f"Incident ID: {incident_row['external_id']}",
+        f"Status: {incident_row['status']}",
+        f"Weapon/Object: {incident_row['weapon_type']}",
+        f"Confidence: {round(float(incident_row['max_confidence'] or incident_row['confidence'] or 0), 2)}%",
+        f"Camera ID: {incident_row['camera_id']}",
+        f"Location: {incident_row['camera_location']}",
+        f"Zone: {incident_row['zone_name']}",
+        f"Assigned Authority: {incident_row['assigned_authority']}",
+        f"First Detected: {incident_row['first_detected_at']}",
+        f"Last Detected: {incident_row['last_detected_at']}",
+        f"Timeline Status: {incident_row['response_status'] or incident_row['status']}",
+        f"Evidence Frames: {incident_row['evidence_count'] or 0}",
+        f"Detection Hits: {incident_row['detection_count'] or 0}"
+    ]
+    for line in metadata_lines:
+        pdf.drawString(40, y, line)
+        y -= 15
+        if y < 70:
+            new_page()
+
+    timeline = parse_json_list(incident_row['timeline_json'])
+    pdf.setFont('Helvetica-Bold', 12)
+    pdf.drawString(40, y, 'Timeline of Events')
+    y -= 20
+    pdf.setFont('Helvetica', 10)
+    if not timeline:
+        pdf.drawString(50, y, 'No timeline entries recorded.')
+        y -= 15
+    else:
+        for event in timeline:
+            line = f"{event.get('time', '')} | {event.get('status', '')} | {event.get('note', '')}"
+            pdf.drawString(50, y, line[:110])
+            y -= 14
+            if y < 70:
+                new_page()
+
+    pdf.setFont('Helvetica-Bold', 12)
+    pdf.drawString(40, y, 'Evidence Snapshots')
+    y -= 20
+    if not evidence_rows:
+        pdf.setFont('Helvetica', 10)
+        pdf.drawString(50, y, 'No evidence snapshots recorded.')
+        y -= 15
+    else:
+        for evidence in evidence_rows:
+            evidence_path = (evidence['frame_public_path'] or '').lstrip('/').replace('/', os.sep)
+            absolute_path = os.path.join(os.path.dirname(__file__), evidence_path)
+            pdf.setFont('Helvetica', 10)
+            pdf.drawString(50, y, f"{evidence['captured_at']} | Confidence {round(float(evidence['confidence'] or 0), 2)}%")
+            y -= 12
+            if os.path.exists(absolute_path):
+                try:
+                    pdf.drawImage(absolute_path, 50, max(y - 150, 60), width=180, height=135, preserveAspectRatio=True, mask='auto')
+                    y -= 150
+                except Exception:
+                    pdf.drawString(50, y, f"Snapshot path: {evidence['frame_public_path']}")
+                    y -= 14
+            else:
+                pdf.drawString(50, y, f"Snapshot path: {evidence['frame_public_path']}")
+                y -= 14
+            if y < 80:
+                new_page()
+
+    pdf.save()
+
+    conn = get_db()
+    try:
+        conn.execute(
+            'UPDATE incidents SET report_filename = ?, report_path = ?, updated_at = ? WHERE id = ?',
+            (report_filename, report_path, iso_now(), incident_id)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return report_filename, report_path
+
+
+def record_incident_alert(weapon_type, confidence, source='image', location='Upload', user_id=None,
+                          frame=None, camera_id=None, detected_at=None, chunk_started_at=None,
+                          chunk_ended_at=None, source_filename=None):
+    if not weapon_type or str(weapon_type).strip().lower() == 'no weapon':
+        return None
+
+    if user_id is None:
+        user_id = session.get('user_id', 1)
+
+    detected_at = detected_at or iso_now()
+    metadata = resolve_camera_metadata(camera_id=camera_id or source_filename or location, location=location)
+    username = session.get('username') or session.get('user_username') or 'guest'
+    confidence_value = round(float(confidence or 0), 2)
+
+    conn = get_db()
+    conn.row_factory = sqlite3.Row
+    try:
+        existing = conn.execute(
+            '''
+            SELECT *
+            FROM incidents
+            WHERE LOWER(status) NOT IN ('resolved', 'closed')
+              AND LOWER(camera_id) = LOWER(?)
+              AND LOWER(weapon_type) = LOWER(?)
+              AND (
+                  strftime('%s', ?) - strftime('%s', COALESCE(last_detected_at, first_detected_at, ?))
+              ) <= ?
+            ORDER BY id DESC
+            LIMIT 1
+            ''',
+            (
+                metadata['camera_id'],
+                str(weapon_type),
+                detected_at,
+                detected_at,
+                ALERT_COALESCE_SECONDS
+            )
+        ).fetchone()
+
+        if existing is None:
+            external_id = f"INC-{datetime.datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
+            timeline_json = append_timeline_event(
+                [],
+                'created',
+                f"Detection created for {weapon_type} at {metadata['camera_location']}",
+                event_time=detected_at
+            )
+            cursor = conn.execute(
+                '''
+                INSERT INTO incidents (
+                    external_id, weapon_type, confidence, max_confidence, source, source_filename,
+                    camera_id, camera_location, zone_name, assigned_authority, status, response_status,
+                    escalation_level, escalated_at, first_detected_at, last_detected_at,
+                    detection_count, evidence_count, user_id, username, timeline_json,
+                    chunk_started_at, chunk_ended_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', 'pending', 0, NULL, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    external_id,
+                    str(weapon_type),
+                    confidence_value,
+                    confidence_value,
+                    str(source or 'image'),
+                    str(source_filename or ''),
+                    metadata['camera_id'],
+                    metadata['camera_location'],
+                    metadata['zone_name'],
+                    metadata['authority_username'],
+                    detected_at,
+                    detected_at,
+                    int(user_id or 0),
+                    username,
+                    timeline_json,
+                    chunk_started_at,
+                    chunk_ended_at,
+                    detected_at,
+                    detected_at
+                )
+            )
+            incident_id = cursor.lastrowid
+        else:
+            incident_id = existing['id']
+            updated_timeline = append_timeline_event(
+                existing['timeline_json'],
+                'detected',
+                f"Detection reaffirmed at {metadata['camera_location']} ({confidence_value}%)",
+                event_time=detected_at
+            )
+            conn.execute(
+                '''
+                UPDATE incidents
+                SET confidence = ?,
+                    max_confidence = CASE WHEN COALESCE(max_confidence, 0) > ? THEN max_confidence ELSE ? END,
+                    last_detected_at = ?,
+                    detection_count = COALESCE(detection_count, 0) + 1,
+                    timeline_json = ?,
+                    chunk_started_at = COALESCE(chunk_started_at, ?),
+                    chunk_ended_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                ''',
+                (
+                    confidence_value,
+                    confidence_value,
+                    confidence_value,
+                    detected_at,
+                    updated_timeline,
+                    chunk_started_at,
+                    chunk_ended_at or detected_at,
+                    detected_at,
+                    incident_id
+                )
+            )
+
+        evidence_total = conn.execute(
+            'SELECT COUNT(*) AS total FROM incident_evidence WHERE incident_id = ?',
+            (incident_id,)
+        ).fetchone()['total']
+
+        if frame is not None and evidence_total < MAX_EVIDENCE_FRAMES:
+            incident_row = conn.execute(
+                'SELECT external_id FROM incidents WHERE id = ?',
+                (incident_id,)
+            ).fetchone()
+            absolute_path, public_path = save_evidence_frame(
+                frame,
+                incident_row['external_id'],
+                f"{metadata['camera_id']}_{weapon_type}_{evidence_total + 1}"
+            )
+            if public_path:
+                conn.execute(
+                    '''
+                    INSERT INTO incident_evidence (
+                        incident_id, frame_public_path, captured_at, confidence, weapon_type
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ''',
+                    (incident_id, public_path, detected_at, confidence_value, str(weapon_type))
+                )
+                conn.execute(
+                    'UPDATE incidents SET evidence_count = COALESCE(evidence_count, 0) + 1, updated_at = ? WHERE id = ?',
+                    (detected_at, incident_id)
+                )
+
+        conn.execute(
+            '''
+            UPDATE incidents
+            SET escalation_level = CASE
+                    WHEN LOWER(COALESCE(status, 'unresolved')) IN ('resolved', 'closed') THEN escalation_level
+                    WHEN strftime('%s', ?) - strftime('%s', first_detected_at) >= ? THEN 1
+                    ELSE escalation_level
+                END,
+                escalated_at = CASE
+                    WHEN LOWER(COALESCE(status, 'unresolved')) IN ('resolved', 'closed') THEN escalated_at
+                    WHEN strftime('%s', ?) - strftime('%s', first_detected_at) >= ? THEN COALESCE(escalated_at, ?)
+                    ELSE escalated_at
+                END,
+                assigned_authority = CASE
+                    WHEN LOWER(COALESCE(status, 'unresolved')) IN ('resolved', 'closed') THEN assigned_authority
+                    WHEN strftime('%s', ?) - strftime('%s', first_detected_at) >= ? THEN 'police-supervisor'
+                    ELSE assigned_authority
+                END
+            WHERE id = ?
+            ''',
+            (
+                detected_at,
+                ALERT_ESCALATION_SECONDS,
+                detected_at,
+                ALERT_ESCALATION_SECONDS,
+                detected_at,
+                detected_at,
+                ALERT_ESCALATION_SECONDS,
+                incident_id
+            )
+        )
+
+        conn.commit()
+        return incident_id
+    finally:
+        conn.close()
+
+
+def save_detection(weapon_type, confidence, image_path=None, output_path=None, source="image", location="Upload", user_id=None,
+                   frame=None, camera_id=None, detected_at=None, chunk_started_at=None, chunk_ended_at=None):
     """Save a single weapon detection to the detections table for the alerts/history pages."""
     try:
-        user_id = session.get('user_id', 1)
+        if user_id is None:
+            user_id = session.get('user_id', 1)
+        metadata = resolve_camera_metadata(camera_id=camera_id or image_path or location, location=location)
+        incident_id = record_incident_alert(
+            weapon_type=weapon_type,
+            confidence=confidence,
+            source=source,
+            location=metadata['camera_location'],
+            user_id=user_id,
+            frame=frame,
+            camera_id=metadata['camera_id'],
+            detected_at=detected_at,
+            chunk_started_at=chunk_started_at,
+            chunk_ended_at=chunk_ended_at,
+            source_filename=image_path
+        )
         conn = get_db()
         c = conn.cursor()
         c.execute('''INSERT INTO detections
-            (weapon_type, confidence, location, image_path, output_path, user_id, source, status)
-            VALUES (?,?,?,?,?,?,?,"unresolved")''',
+            (weapon_type, confidence, location, image_path, output_path, user_id, source, status, forwarded_to, incident_id, camera_id, zone_name)
+            VALUES (?,?,?,?,?,?,?,"unresolved",?,?,?,?)''',
             (
                 str(weapon_type),
                 float(confidence) if confidence else 0.0,
-                location,
+                metadata['camera_location'],
                 str(image_path) if image_path else "",
                 str(output_path) if output_path else "",
                 int(user_id),
-                source
+                source,
+                metadata['authority_username'],
+                incident_id,
+                metadata['camera_id'],
+                metadata['zone_name']
             )
         )
         conn.commit()
@@ -403,6 +936,52 @@ def init_db():
             source TEXT DEFAULT "image",
             timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )''')
+        c.execute('''CREATE TABLE IF NOT EXISTS camera_zones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            camera_id TEXT UNIQUE NOT NULL,
+            camera_name TEXT,
+            zone_name TEXT NOT NULL,
+            authority_username TEXT NOT NULL DEFAULT 'police'
+        )''')
+        c.execute('''CREATE TABLE IF NOT EXISTS incidents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            external_id TEXT UNIQUE NOT NULL,
+            weapon_type TEXT NOT NULL,
+            confidence REAL DEFAULT 0,
+            max_confidence REAL DEFAULT 0,
+            source TEXT DEFAULT 'image',
+            source_filename TEXT DEFAULT '',
+            camera_id TEXT NOT NULL,
+            camera_location TEXT NOT NULL,
+            zone_name TEXT NOT NULL,
+            assigned_authority TEXT NOT NULL DEFAULT 'police',
+            status TEXT NOT NULL DEFAULT 'unresolved',
+            response_status TEXT DEFAULT 'pending',
+            escalation_level INTEGER DEFAULT 0,
+            escalated_at TEXT,
+            first_detected_at TEXT NOT NULL,
+            last_detected_at TEXT NOT NULL,
+            detection_count INTEGER DEFAULT 0,
+            evidence_count INTEGER DEFAULT 0,
+            user_id INTEGER,
+            username TEXT DEFAULT '',
+            timeline_json TEXT DEFAULT '[]',
+            chunk_started_at TEXT,
+            chunk_ended_at TEXT,
+            report_filename TEXT,
+            report_path TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )''')
+        c.execute('''CREATE TABLE IF NOT EXISTS incident_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id INTEGER NOT NULL,
+            frame_public_path TEXT NOT NULL,
+            captured_at TEXT NOT NULL,
+            confidence REAL DEFAULT 0,
+            weapon_type TEXT DEFAULT '',
+            FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE
+        )''')
         conn.commit()
         print("Database initialized successfully")
         # Migrate: ensure status/forwarded_to/source columns exist on detections table
@@ -410,11 +989,28 @@ def init_db():
             "ALTER TABLE detections ADD COLUMN status TEXT DEFAULT 'unresolved'",
             "ALTER TABLE detections ADD COLUMN forwarded_to TEXT DEFAULT NULL",
             "ALTER TABLE detections ADD COLUMN source TEXT DEFAULT 'image'",
+            "ALTER TABLE detections ADD COLUMN incident_id INTEGER DEFAULT NULL",
+            "ALTER TABLE detections ADD COLUMN camera_id TEXT DEFAULT NULL",
+            "ALTER TABLE detections ADD COLUMN zone_name TEXT DEFAULT NULL",
         ]:
             try:
                 c.execute(col_sql)
             except Exception:
                 pass  # Column already exists
+        zone_defaults = [
+            ('LIVE_WEBCAM', 'Live Camera', 'Central Zone', 'police'),
+            ('video-upload', 'Video Upload', 'Central Zone', 'police'),
+            ('image-upload', 'Image Upload', 'Central Zone', 'police'),
+        ]
+        for zone_row in zone_defaults:
+            c.execute(
+                '''
+                INSERT OR IGNORE INTO camera_zones (camera_id, camera_name, zone_name, authority_username)
+                VALUES (?, ?, ?, ?)
+                ''',
+                zone_row
+            )
+        c.execute("UPDATE users SET department = COALESCE(NULLIF(department, ''), 'Central Zone') WHERE LOWER(role) = 'police'")
         conn.commit()
     finally:
         conn.close()
@@ -463,15 +1059,22 @@ def allowed_file(filename):
 #             if key == ord("q"):
 #                 break
 
-def generate(username='guest', role='UNKNOWN'):
+def generate(username='guest', role='UNKNOWN', user_id=None):
     global terminate_flag
     terminate_flag = False
+    detection_model = get_detection_model()
 
     cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        raise RuntimeError(
+            "Unable to access the webcam. "
+            "Close other apps using the camera, check Windows camera permissions, and retry."
+        )
     frame_count = 0
     frames_with_detections = 0
     class_counts = {}
     class_max_conf = {}
+    last_saved_detection_time = {}
     started_at = datetime.datetime.now()
 
     while cap.isOpened():
@@ -484,7 +1087,11 @@ def generate(username='guest', role='UNKNOWN'):
             frame_count += 1
 
             # Run YOLOv8 inference on the frame
-            results = model(frame)
+            results = detection_model(
+                frame,
+                conf=0.55,  # Lowered from 0.25 for better detection sensitivity
+                iou=0.5
+            )
             frame_detections = extract_detection_details(results[0])
             if frame_detections:
                 frames_with_detections += 1
@@ -496,6 +1103,24 @@ def generate(username='guest', role='UNKNOWN'):
                 if confidence > current_max:
                     class_max_conf[class_name] = confidence
 
+                # Persist live detections immediately so alerts can be pushed without waiting for the session to end.
+                now = time.time()
+                last_saved = last_saved_detection_time.get(class_name, 0)
+                if now - last_saved >= 1:
+                    save_detection(
+                        weapon_type=class_name,
+                        confidence=confidence,
+                        image_path="LIVE_WEBCAM",
+                        output_path="",
+                        source="webcam",
+                        location="Live Camera",
+                        user_id=user_id,
+                        frame=frame,
+                        camera_id='LIVE_WEBCAM',
+                        detected_at=iso_now()
+                    )
+                    last_saved_detection_time[class_name] = now
+
             # Visualize the results on the frame
             annotated_frame = results[0].plot()
 
@@ -505,10 +1130,6 @@ def generate(username='guest', role='UNKNOWN'):
             # Yield the JPEG data to Flask
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-
-            key = cv2.waitKey(50) & 0xFF
-            if key == 27 or key == ord("q"):  # Terminate the loop on 'q' key
-                break
 
     detections_summary = []
     total_detections = 0
@@ -541,6 +1162,14 @@ def index():
     return render_template('index.html',
                            active_tab='login')
 
+
+@app.route('/mixkit-urgent-simple-tone-loop-2976.wav')
+def alert_audio_file():
+    return send_file(
+        os.path.join(os.path.dirname(__file__), 'mixkit-urgent-simple-tone-loop-2976.wav'),
+        mimetype='audio/wav'
+    )
+
 @app.route('/api/login', methods=['POST'])
 def api_login():
     try:
@@ -564,13 +1193,13 @@ def api_login():
         print(f"LOGIN: user='{username}' "
               f"pass='{password}' role='{role}'")
 
-        if not all([username, password, role]):
+        if not username or not password:
             return jsonify({
                 'success': False,
                 'error': 'All fields required'
             }), 400
 
-        if role not in ['admin', 'police', 'user']:
+        if role and role not in ['admin', 'police', 'user']:
             return jsonify({
                 'success': False,
                 'error': f'Invalid role: {role}'
@@ -589,19 +1218,21 @@ def api_login():
             found = c.fetchone()
             print(f"Found by username: {dict(found) if found else 'NOT FOUND'}")
 
-            # Full match
+            # Preferred match: username + password + active status
             c.execute('''
                 SELECT id, full_name, username, role
                 FROM users
                 WHERE LOWER(username)=?
                 AND password=?
-                AND LOWER(role)=?
                 AND status="active"
-            ''', (username, password, role))
+            ''', (username, password))
             user = c.fetchone()
-            print(f"Full match: {dict(user) if user else 'NO MATCH'}")
+            print(f"Credential match: {dict(user) if user else 'NO MATCH'}")
 
             if user:
+                actual_role = (user[3] or '').lower()
+                if role and role != actual_role:
+                    print(f"Role override: requested '{role}', actual '{actual_role}'")
                 c.execute(
                     'UPDATE users SET '
                     'last_login=CURRENT_TIMESTAMP '
@@ -612,12 +1243,12 @@ def api_login():
                 session.permanent = True
                 session['user_id']   = user[0]
                 session['username']  = user[2]
-                session['role']      = user[3]
+                session['role']      = actual_role
                 session['full_name'] = user[1]
-                print(f"Login SUCCESS: {user[2]} as {user[3]}")
+                print(f"Login SUCCESS: {user[2]} as {actual_role}")
                 return jsonify({
                     'success':   True,
-                    'role':      user[3],
+                    'role':      actual_role,
                     'username':  user[2],
                     'full_name': user[1]
                 })
@@ -631,7 +1262,7 @@ def api_login():
                 print(f"Sent role: '{role}'")
                 return jsonify({
                     'success': False,
-                    'error': 'Wrong password or role'
+                    'error': 'Wrong username or password'
                 }), 401
             else:
                 return jsonify({
@@ -760,16 +1391,75 @@ def test_db():
             'error': str(e)
         }), 500
 
-@app.route('/api/users', methods=['GET'])
+@app.route('/api/users', methods=['GET', 'POST'])
 def get_users():
     conn = get_db()
     try:
+        if request.method == 'POST':
+            requester_role = get_session_role()
+            if requester_role != 'admin':
+                return jsonify({'success': False, 'error': 'Admin access required'}), 403
+
+            data = request.get_json(force=True) or {}
+            username = str(data.get('username', '')).strip().lower()
+            password = str(data.get('password', '')).strip()
+            role = str(data.get('role', 'user')).strip().lower()
+            full_name = str(data.get('full_name', username)).strip() or username
+            email = str(data.get('email', f'{username}@sentinel.local')).strip() or f'{username}@sentinel.local'
+
+            if not username or not password:
+                return jsonify({'success': False, 'error': 'Username and password are required'}), 400
+            if role not in ['admin', 'police', 'user']:
+                return jsonify({'success': False, 'error': 'Invalid role'}), 400
+
+            c = conn.cursor()
+            exists = c.execute('SELECT id FROM users WHERE LOWER(username)=?', (username,)).fetchone()
+            if exists:
+                return jsonify({'success': False, 'error': 'Username already exists'}), 409
+
+            c.execute('''
+                INSERT INTO users (full_name, email, username, password, role, status)
+                VALUES (?, ?, ?, ?, ?, "active")
+            ''', (full_name, email, username, password, role))
+            conn.commit()
+            new_id = c.lastrowid
+            return jsonify({
+                'success': True,
+                'message': f'{role.title()} account created successfully',
+                'user': {
+                    'id': new_id,
+                    'full_name': full_name,
+                    'email': email,
+                    'username': username,
+                    'role': role,
+                    'status': 'active'
+                }
+            }), 201
+
         c = conn.cursor()
         c.execute('''SELECT id, full_name, username,
-            role, status, created_at, last_login
+            email, role, status, created_at, last_login
             FROM users ORDER BY created_at DESC''')
         users = [dict(row) for row in c.fetchall()]
         return jsonify(users)
+    finally:
+        conn.close()
+
+
+@app.route('/api/users/<int:user_id>', methods=['DELETE'])
+def delete_user_api(user_id):
+    requester_role = get_session_role()
+    if requester_role != 'admin':
+        return jsonify({'success': False, 'error': 'Admin access required'}), 403
+
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        result = c.execute('DELETE FROM users WHERE id=?', (user_id,))
+        conn.commit()
+        if result.rowcount == 0:
+            return jsonify({'success': False, 'error': 'User not found'}), 404
+        return jsonify({'success': True})
     finally:
         conn.close()
 
@@ -857,88 +1547,10 @@ def user_logout():
 
 
 def build_police_dashboard_data():
-    conn = get_db()
-    alert_rows = conn.execute(
-        '''
-        SELECT id, username, source_type, source_filename, detection_summary, created_at
-        FROM DetectionHistory
-        WHERE detected = 1
-        ORDER BY id DESC
-        LIMIT 20
-        '''
-    ).fetchall()
-
-    event_rows = conn.execute(
-        '''
-        SELECT id, username, source_type, source_filename, detection_summary, created_at
-        FROM DetectionHistory
-        ORDER BY id DESC
-        LIMIT 20
-        '''
-    ).fetchall()
-    conn.close()
-
-    alerts = []
-    critical_alerts = 0
-    for row in alert_rows:
-        try:
-            detections = json.loads(row['detection_summary']) if row['detection_summary'] else []
-        except json.JSONDecodeError:
-            detections = []
-
-        if detections:
-            top_detection = sorted(
-                detections,
-                key=lambda item: float(item.get('max_confidence', item.get('confidence', 0))),
-                reverse=True
-            )[0]
-            weapon_label = str(top_detection.get('class_name', 'Unknown')).title()
-            confidence_pct = float(top_detection.get('max_confidence', top_detection.get('confidence', 0)))
-        else:
-            weapon_label = 'Weapon'
-            confidence_pct = 0.0
-
-        if confidence_pct > 80:
-            if confidence_pct >= 90:
-                critical_alerts += 1
-            alerts.append({
-                'username': row['username'],
-                'weapon_label': weapon_label,
-                'location': f"{row['source_type']} - {row['source_filename']}",
-                'timestamp': row['created_at'],
-                'confidence_pct': round(confidence_pct, 2)
-            })
-
-    events = []
-    for row in event_rows:
-        try:
-            detections = json.loads(row['detection_summary']) if row['detection_summary'] else []
-        except json.JSONDecodeError:
-            detections = []
-
-        if detections:
-            top_detection = sorted(
-                detections,
-                key=lambda item: float(item.get('max_confidence', item.get('confidence', 0))),
-                reverse=True
-            )[0]
-            weapon_label = str(top_detection.get('class_name', 'Unknown')).title()
-            confidence_pct = float(top_detection.get('max_confidence', top_detection.get('confidence', 0)))
-        else:
-            weapon_label = 'No Weapon'
-            confidence_pct = 0.0
-
-        events.append({
-            'username': row['username'],
-            'weapon_label': weapon_label,
-            'source_kind': row['source_type'],
-            'location': f"{row['source_type']} - {row['source_filename']}",
-            'timestamp': row['created_at'],
-            'confidence_pct': round(confidence_pct, 2)
-        })
-
-    total_alerts = len(alerts)
-    return total_alerts, critical_alerts, alerts, events
+    alerts = fetch_incident_feed('police', alerts_only=True, limit=50)
+    events = fetch_incident_feed('police', alerts_only=False, limit=50)
+    critical_alerts = sum(1 for item in alerts if float(item.get('confidence', 0)) >= 90)
+    return len(alerts), critical_alerts, alerts, events
 
 
 def police_access_guard():
@@ -950,51 +1562,29 @@ def police_access_guard():
 
 
 def build_police_history_rows(report_only=False):
-    conn = get_db()
+    incidents = fetch_incident_feed('police', alerts_only=False, limit=500)
     if report_only:
-        history_rows = conn.execute(
-            '''
-            SELECT id, username, role, source_type, source_filename, detected, detection_count, detection_summary,
-                   report_filename, report_path, created_at
-            FROM DetectionHistory
-            WHERE report_path IS NOT NULL AND report_path != ''
-            ORDER BY id DESC
-            '''
-        ).fetchall()
-    else:
-        history_rows = conn.execute(
-            '''
-            SELECT id, username, role, source_type, source_filename, detected, detection_count, detection_summary,
-                   report_filename, report_path, created_at
-            FROM DetectionHistory
-            ORDER BY id DESC
-            '''
-        ).fetchall()
-    conn.close()
+        for item in incidents:
+            if not item.get('report_filename'):
+                try:
+                    report_filename, _ = generate_incident_report(item['id'])
+                    item['report_filename'] = report_filename
+                except Exception:
+                    continue
+        return [item for item in incidents if item.get('report_filename')]
+    return incidents
 
-    items = []
-    for row in history_rows:
-        parsed_summary = []
-        try:
-            parsed_summary = json.loads(row['detection_summary']) if row['detection_summary'] else []
-        except json.JSONDecodeError:
-            parsed_summary = []
 
-        items.append({
-            'id': row['id'],
-            'username': row['username'],
-            'role': row['role'],
-            'source_type': row['source_type'],
-            'source_filename': row['source_filename'] or '-',
-            'detected': bool(row['detected']),
-            'detection_count': row['detection_count'],
-            'detection_summary': parsed_summary,
-            'report_filename': row['report_filename'],
-            'has_report': bool(row['report_path']),
-            'created_at': row['created_at']
-        })
-
-    return items
+@app.route('/api/history', methods=['GET'])
+def api_history():
+    try:
+        role = get_session_role()
+        user_id = get_session_user_id()
+        items = fetch_incident_feed(role, user_id=user_id, alerts_only=False, limit=500)
+        return jsonify(items)
+    except Exception as e:
+        print(f"History API error: {e}")
+        return jsonify([])
 
 
 @app.route('/police')
@@ -1038,12 +1628,16 @@ def police_livecam():
         return guard
 
     total_alerts, critical_alerts, _, _ = build_police_dashboard_data()
+    runtime_error = get_detection_runtime_error()
+    webcam_error = None if runtime_error else get_webcam_access_error()
     return render_template(
         'police/police-livecam.html',
         username=session.get('user_username', 'police'),
         role=session.get('user_role', 'POLICE'),
         total_alerts=total_alerts,
         critical_alerts=critical_alerts,
+        detection_error='Live detection is currently unavailable.' if (runtime_error or webcam_error) else None,
+        detection_details=runtime_error or webcam_error,
         report_details=None,
         download_endpoint='download_police_report',
         active_page='livecam'
@@ -1058,7 +1652,22 @@ def police_video_feed():
 
     username = session.get('user_username', 'guest')
     role = session.get('user_role', 'UNKNOWN')
-    return Response(generate(username, role), mimetype='multipart/x-mixed-replace; boundary=frame')
+    user_id = session.get('user_id')
+    if not user_id and username != 'guest':
+        try:
+            _c = get_db()
+            _u = _c.execute(
+                'SELECT id FROM users'
+                ' WHERE LOWER(username)=?',
+                (username.lower(),)
+            ).fetchone()
+            if _u:
+                user_id = _u[0]
+                session['user_id'] = user_id
+            _c.close()
+        except Exception:
+            pass
+    return Response(generate(username, role, user_id=user_id), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 
 @app.route('/police/stop', methods=['POST'])
@@ -1569,46 +2178,77 @@ def admin_logout():
 
 @app.route('/image')
 def image():
-    return render_template("image.html")
+    runtime_error = get_detection_runtime_error()
+    return render_template(
+        "image.html",
+        detection_error='Image detection is currently unavailable.' if runtime_error else None,
+        detection_details=runtime_error
+    )
 
 
 @app.route('/predict', methods=['POST'])
 def predict():
-     # Check if the file input is empty
-    if 'file' not in request.files:
-        return redirect(url_for('image'))
+    temp_path = None
+    try:
+        detection_model = get_detection_model()
+        if 'file' not in request.files:
+            return detection_error_response('No image file was uploaded.', status_code=400)
 
-    file = request.files['file']
-    print(file)
+        file = request.files['file']
+        print(file)
 
-    # Check if the filename is empty
-    if file.filename == '':
-        return redirect(url_for('image'))
+        if file.filename == '':
+            return detection_error_response('Please choose an image file before running detection.', status_code=400)
 
-    # Check if the uploaded file is an MP4 file
-    if file.filename.endswith('.mp4'):
-        # If it's an MP4 file, redirect to another page
-        return redirect(url_for('image'))
+        if file.filename.endswith('.mp4'):
+            return detection_error_response('Image detection only accepts JPG, JPEG, or PNG files.', status_code=400)
 
-    if file and allowed_file(file.filename):
+        if not (file and allowed_file(file.filename)):
+            return detection_error_response('Unsupported file type. Please upload a JPG, JPEG, or PNG image.', status_code=400)
+
         filename = secure_filename(file.filename)
-        upl_img = Image.open(file)
-        extension = upl_img.format.lower()
+        temp_path = os.path.join('/tmp', filename) if os.name != 'nt' else os.path.join(os.environ.get('TEMP', 'temp'), filename)
+        os.makedirs(os.path.dirname(temp_path) if os.path.dirname(temp_path) else '.', exist_ok=True)
+        file.save(temp_path)
 
-        result = model.predict(source=upl_img)[0]
+        print(f"[DEBUG] Saved temp file to: {temp_path}")
+
+        results = detection_model(
+            temp_path,
+            conf=0.10,
+            iou=0.45,
+            verbose=False
+        )
+        print(f"[DEBUG] Number of boxes: {len(results[0].boxes) if results[0].boxes else 0}")
+
+        result = results[0]
         detections = extract_detection_details(result)
+        print(f"[DEBUG] Detections found: {detections}")
+
         res_img = Image.fromarray(result.plot())
         image_byte_stream = io.BytesIO()
-        res_img.save(image_byte_stream, format='PNG')  # You can use a different format if desired, such as 'JPEG'
+        res_img.save(image_byte_stream, format='PNG')
         image_byte_stream.seek(0)
         image_base64 = base64.b64encode(image_byte_stream.read()).decode('utf-8')
 
         username = session.get('user_username', 'guest')
         role = session.get('user_role', 'UNKNOWN')
+        if not session.get('user_id') and username != 'guest':
+            try:
+                _c = get_db()
+                _u = _c.execute(
+                    'SELECT id FROM users'
+                    ' WHERE LOWER(username)=?',
+                    (username.lower(),)
+                ).fetchone()
+                if _u:
+                    session['user_id'] = _u[0]
+                _c.close()
+            except Exception:
+                pass
         report_time = datetime.datetime.now()
         report_filename, report_path = create_pdf_report('IMAGE', username, role, filename, detections, report_time)
         history_id = save_detection_history(username, role, 'IMAGE', filename, detections, report_filename, report_path, report_time)
-        # Save each detection to the detections table for alerts/history pages
         if detections:
             for det in detections:
                 save_detection(
@@ -1641,10 +2281,42 @@ def predict():
             'history_id': history_id
         }
 
+        if wants_json_response():
+            return jsonify({
+                'success': True,
+                'detections': detections,
+                'detection_count': len(detections),
+                'status': 'DETECTED' if detections else 'NO WEAPON DETECTED',
+                'annotated_image': image_base64,
+                'image_url': image_base64,
+                'report_details': report_details
+            })
+
         return render_template('image.html', detection_results=image_base64, report_details=report_details)
+    except Exception as exc:
+        print(f"[ERROR] Image detection failed: {exc}")
+        details = str(exc)
+        if 'torch_python.dll' in details or 'ML runtime could not be imported' in details:
+            details = (
+                f"{details} "
+                "The selected Python environment cannot load PyTorch. "
+                "Restart the app with a working virtual environment or reinstall the backend dependencies."
+            )
+        return detection_error_response('Image detection is currently unavailable.', details=details)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 @app.route("/video")
 def video():
-    return render_template('video.html')
+    runtime_error = get_detection_runtime_error()
+    return render_template(
+        'video.html',
+        detection_error='Video detection is currently unavailable.' if runtime_error else None,
+        detection_details=runtime_error
+    )
 
     
 # @app.route("/predict_img", methods=["GET", "POST"])
@@ -1713,145 +2385,236 @@ def video():
 
 @app.route("/predict_img", methods=["GET", "POST"])
 def predict_img():
-    if request.method == "POST":
-        if 'file' in request.files:
-            f = request.files['file']
-            basepath = os.path.dirname(__file__)
-            filepath = os.path.join(basepath, 'uploads', f.filename)
-            print("upload folder is ", filepath)
-            f.save(filepath)
-            global imgpath
-            predict_img.imgpath = f.filename
-            print("printing predict_img :::::: ", predict_img)
-            
-            file_extension = f.filename.rsplit('.', 1)[1].lower()
+    if request.method != "POST":
+        runtime_error = get_detection_runtime_error()
+        return render_template(
+            'video.html',
+            detection_error='Video detection is currently unavailable.' if runtime_error else None,
+            detection_details=runtime_error
+        )
 
-            if file_extension == 'mp4':
-                video_path = filepath
-                cap = cv2.VideoCapture(video_path)
+    filepath = None
+    output_path = os.path.join(os.path.dirname(__file__), 'output.mp4')
+    try:
+        detection_model = get_detection_model()
 
-                frame_count = 0
-                frames_with_detections = 0
-                class_counts = {}
-                class_max_conf = {}
+        if 'file' not in request.files:
+            return render_detection_template(
+                'video.html',
+                status_code=400,
+                detection_error='No video file was uploaded.',
+                detection_details='Please choose an MP4 file before running detection.'
+            )
 
-                frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-                frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        f = request.files['file']
+        if not f.filename:
+            return render_detection_template(
+                'video.html',
+                status_code=400,
+                detection_error='No video file was uploaded.',
+                detection_details='Please choose an MP4 file before running detection.'
+            )
 
-                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                out = cv2.VideoWriter('output.mp4', fourcc, 50.0, (frame_width, frame_height))
+        filename = secure_filename(f.filename)
+        file_extension = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
+        if file_extension != 'mp4':
+            return render_detection_template(
+                'video.html',
+                status_code=400,
+                detection_error='Unsupported video type.',
+                detection_details='Video detection only accepts MP4 files.'
+            )
 
-                model = YOLO('best.pt')
+        uploads_dir = os.path.join(os.path.dirname(__file__), 'uploads')
+        os.makedirs(uploads_dir, exist_ok=True)
+        filepath = os.path.join(uploads_dir, filename)
+        print("upload folder is ", filepath)
+        f.save(filepath)
 
-                while cap.isOpened():
-                    ret, frame = cap.read()
-                    if not ret:
-                        break
+        cap = cv2.VideoCapture(filepath)
+        if not cap.isOpened():
+            raise RuntimeError(
+                "The uploaded video could not be opened. "
+                "Please try another MP4 file."
+            )
 
-                    frame_count += 1
+        frame_count = 0
+        frames_with_detections = 0
+        class_counts = {}
+        class_max_conf = {}
+        chunk_summaries = []
+        current_chunk_index = 0
+        chunk_started_at_seconds = 0.0
+        chunk_class_counts = {}
+        chunk_class_max_conf = {}
 
-                    results = model(frame, save=True)
-                    print(results)
-                    cv2.waitKey(1)
+        frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
+        frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = fps if fps and fps > 0 else 25.0
 
-                    frame_detections = extract_detection_details(results[0])
-                    if frame_detections:
-                        frames_with_detections += 1
-                    for detection in frame_detections:
-                        class_name = detection['class_name']
-                        confidence = detection['confidence']
-                        class_counts[class_name] = class_counts.get(class_name, 0) + 1
-                        current_max = class_max_conf.get(class_name, 0)
-                        if confidence > current_max:
-                            class_max_conf[class_name] = confidence
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(output_path, fourcc, fps, (frame_width, frame_height))
+        if not out.isOpened():
+            raise RuntimeError("The processed video output file could not be created.")
 
-                    res_plotted = results[0].plot()
-                    cv2.imshow("result", res_plotted)
+        try:
+            while cap.isOpened():
+                ret, frame = cap.read()
+                if not ret:
+                    break
 
-                    out.write(res_plotted)
-
-                    if (cv2.waitKey(25) & 0xFF) == ord('q'):
-                        cv2.destroyAllWindows()
-                        break
-
-                cap.release()
-                out.release()
-                cv2.destroyAllWindows()
-
-                detections_summary = []
-                total_detections = 0
-                for class_name, count in class_counts.items():
-                    total_detections += count
-                    detections_summary.append({
-                        'class_name': class_name,
-                        'count': count,
-                        'max_confidence': round(class_max_conf.get(class_name, 0), 2)
+                frame_count += 1
+                results = detection_model(frame, conf=0.55, iou=0.5, verbose=False)
+                frame_detections = extract_detection_details(results[0])
+                current_seconds = frame_count / fps
+                next_chunk_index = int(current_seconds // VIDEO_CHUNK_SECONDS)
+                if next_chunk_index != current_chunk_index:
+                    chunk_summaries.append({
+                        'chunk_index': current_chunk_index + 1,
+                        'started_second': round(chunk_started_at_seconds, 2),
+                        'ended_second': round(current_seconds, 2),
+                        'detections': [
+                            {
+                                'class_name': class_name,
+                                'count': count,
+                                'max_confidence': round(chunk_class_max_conf.get(class_name, 0), 2)
+                            }
+                            for class_name, count in chunk_class_counts.items()
+                        ]
                     })
-
-                username = session.get('user_username', 'guest')
-                role = session.get('user_role', 'UNKNOWN')
-                report_time = datetime.datetime.now()
-                report_filename, report_path = create_pdf_report(
-                    'VIDEO',
-                    username,
-                    role,
-                    f.filename,
-                    detections_summary,
-                    report_time,
-                    extra_lines=[
-                        f'Frames Processed: {frame_count}',
-                        f'Frames With Detections: {frames_with_detections}'
-                    ]
-                )
-                history_id = save_detection_history(
-                    username,
-                    role,
-                    'VIDEO',
-                    f.filename,
-                    detections_summary,
-                    report_filename,
-                    report_path,
-                    report_time
-                )
-
-                report_details = {
-                    'username': username,
-                    'role': role,
-                    'source_filename': f.filename,
-                    'status': 'DETECTED' if total_detections > 0 else 'NO WEAPON DETECTED',
-                    'detection_count': total_detections,
-                    'detections': detections_summary,
-                    'frames_processed': frame_count,
-                    'frames_with_detections': frames_with_detections,
-                    'report_filename': report_filename,
-                    'created_at': report_time.strftime('%Y-%m-%d %H:%M:%S'),
-                    'history_id': history_id
-                }
-
-                # Save each detection to the detections table for alerts/history pages
-                if detections_summary:
-                    for det in detections_summary:
-                        save_detection(
-                            weapon_type=det.get('class_name', 'Unknown'),
-                            confidence=det.get('max_confidence', det.get('confidence', 0)),
-                            image_path=f.filename,
-                            output_path="output.mp4",
-                            source="video",
-                            location="Video Upload"
-                        )
-                else:
+                    current_chunk_index = next_chunk_index
+                    chunk_started_at_seconds = current_seconds
+                    chunk_class_counts = {}
+                    chunk_class_max_conf = {}
+                if frame_detections:
+                    frames_with_detections += 1
+                for detection in frame_detections:
+                    class_name = detection['class_name']
+                    confidence = detection['confidence']
+                    class_counts[class_name] = class_counts.get(class_name, 0) + 1
+                    current_max = class_max_conf.get(class_name, 0)
+                    if confidence > current_max:
+                        class_max_conf[class_name] = confidence
+                    chunk_class_counts[class_name] = chunk_class_counts.get(class_name, 0) + 1
+                    if confidence > chunk_class_max_conf.get(class_name, 0):
+                        chunk_class_max_conf[class_name] = confidence
                     save_detection(
-                        weapon_type="No Weapon",
-                        confidence=100.0,
-                        image_path=f.filename,
-                        output_path="output.mp4",
+                        weapon_type=class_name,
+                        confidence=confidence,
+                        image_path=filename,
+                        output_path=output_path,
                         source="video",
-                        location="Video Upload"
+                        location="Video Upload",
+                        frame=frame,
+                        camera_id=filename,
+                        detected_at=iso_now(),
+                        chunk_started_at=f"{int(chunk_started_at_seconds)}s",
+                        chunk_ended_at=f"{int(current_seconds)}s"
                     )
 
-                return render_template('video.html', report_details=report_details)
+                out.write(results[0].plot())
+        finally:
+            cap.release()
+            out.release()
+            cv2.destroyAllWindows()
 
-    return render_template('video.html')
+        chunk_summaries.append({
+            'chunk_index': current_chunk_index + 1,
+            'started_second': round(chunk_started_at_seconds, 2),
+            'ended_second': round(frame_count / fps if fps else 0, 2),
+            'detections': [
+                {
+                    'class_name': class_name,
+                    'count': count,
+                    'max_confidence': round(chunk_class_max_conf.get(class_name, 0), 2)
+                }
+                for class_name, count in chunk_class_counts.items()
+            ]
+        })
+
+        detections_summary = []
+        total_detections = 0
+        for class_name, count in class_counts.items():
+            total_detections += count
+            detections_summary.append({
+                'class_name': class_name,
+                'count': count,
+                'max_confidence': round(class_max_conf.get(class_name, 0), 2)
+            })
+
+        username = session.get('user_username', 'guest')
+        role = session.get('user_role', 'UNKNOWN')
+        if not session.get('user_id') and username != 'guest':
+            try:
+                _c = get_db()
+                _u = _c.execute(
+                    'SELECT id FROM users'
+                    ' WHERE LOWER(username)=?',
+                    (username.lower(),)
+                ).fetchone()
+                if _u:
+                    session['user_id'] = _u[0]
+                _c.close()
+            except Exception:
+                pass
+        report_time = datetime.datetime.now()
+        report_filename, report_path = create_pdf_report(
+            'VIDEO',
+            username,
+            role,
+            filename,
+            detections_summary,
+            report_time,
+            extra_lines=[
+                f'Frames Processed: {frame_count}',
+                f'Frames With Detections: {frames_with_detections}',
+                f'Chunk Size: {VIDEO_CHUNK_SECONDS} seconds',
+                f'Chunks Processed: {len(chunk_summaries)}'
+            ]
+        )
+        history_id = save_detection_history(
+            username,
+            role,
+            'VIDEO',
+            filename,
+            detections_summary,
+            report_filename,
+            report_path,
+            report_time
+        )
+
+        report_details = {
+            'username': username,
+            'role': role,
+            'source_filename': filename,
+            'status': 'DETECTED' if total_detections > 0 else 'NO WEAPON DETECTED',
+            'detection_count': total_detections,
+            'detections': detections_summary,
+            'frames_processed': frame_count,
+            'frames_with_detections': frames_with_detections,
+            'chunk_size_seconds': VIDEO_CHUNK_SECONDS,
+            'chunk_summaries': chunk_summaries,
+            'report_filename': report_filename,
+            'created_at': report_time.strftime('%Y-%m-%d %H:%M:%S'),
+            'history_id': history_id
+        }
+
+        return render_template('video.html', report_details=report_details)
+    except Exception as exc:
+        print(f"[ERROR] Video detection failed: {exc}")
+        return render_detection_template(
+            'video.html',
+            status_code=500,
+            detection_error='Video detection is currently unavailable.',
+            detection_details=get_detection_runtime_error() or str(exc)
+        )
+    finally:
+        if filepath and os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
 
 
 
@@ -1910,14 +2673,37 @@ def predict_img():
 
 @app.route('/webcam')
 def webcam():
-    return render_template('webcam.html')
+    runtime_error = get_detection_runtime_error()
+    webcam_error = None if runtime_error else get_webcam_access_error()
+    return render_template(
+        'webcam.html',
+        detection_error='Live detection is currently unavailable.' if (runtime_error or webcam_error) else None,
+        detection_details=runtime_error or webcam_error
+    )
 
 
 @app.route('/video_feed')
 def video_feed():
     username = session.get('user_username', 'guest')
     role = session.get('user_role', 'UNKNOWN')
-    return Response(generate(username, role), mimetype='multipart/x-mixed-replace; boundary=frame')
+    user_id = session.get('user_id')
+    # Sync user_id for new-style session
+    if not user_id and \
+       username != 'guest':
+        try:
+            _c = get_db()
+            _u = _c.execute(
+                'SELECT id FROM users'
+                ' WHERE LOWER(username)=?',
+                (username.lower(),)
+            ).fetchone()
+            if _u:
+                user_id = _u[0]
+                session['user_id'] = user_id
+            _c.close()
+        except Exception:
+            pass
+    return Response(generate(username, role, user_id=user_id), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 @app.route('/stop', methods=['POST'])
 def stop():
@@ -2169,40 +2955,267 @@ def admin_performance():
         return redirect(url_for('admin_login'))
     return performance()
 
+
+def get_session_role():
+    return (
+        session.get('role') or
+        session.get('user_role') or
+        ('admin' if session.get('is_admin_logged_in') else 'user')
+    ).lower()
+
+
+def get_session_user_id():
+    return session.get('user_id')
+
+
+def serialize_incident_row(row, evidence_rows=None):
+    evidence_items = []
+    if evidence_rows:
+        for evidence in evidence_rows:
+            evidence_items.append({
+                'id': evidence['id'],
+                'frame_path': evidence['frame_public_path'],
+                'captured_at': evidence['captured_at'],
+                'confidence': round(float(evidence['confidence'] or 0), 2),
+                'weapon_type': evidence['weapon_type'] or row['weapon_type']
+            })
+
+    confidence = round(float(row['max_confidence'] or row['confidence'] or 0), 2)
+    escalated = int(row['escalation_level'] or 0) > 0
+    status = row['status'] or 'unresolved'
+    return {
+        'id': row['id'],
+        'external_id': row['external_id'],
+        'weapon_type': row['weapon_type'],
+        'type': row['weapon_type'],
+        'confidence': confidence,
+        'location': row['camera_location'],
+        'camera': row['camera_id'],
+        'camera_id': row['camera_id'],
+        'camera_location': row['camera_location'],
+        'zone_name': row['zone_name'],
+        'assigned_authority': row['assigned_authority'],
+        'source': row['source'],
+        'source_filename': row['source_filename'] or '',
+        'username': row['username'] or '',
+        'status': status,
+        'response_status': row['response_status'] or status,
+        'timestamp': row['first_detected_at'],
+        'created_at': row['created_at'],
+        'last_detected_at': row['last_detected_at'],
+        'detected': True,
+        'detection_count': int(row['detection_count'] or 0),
+        'threat': compute_threat_level(row['weapon_type'], confidence),
+        'evidence_count': int(row['evidence_count'] or 0),
+        'evidence_frames': evidence_items,
+        'timeline': parse_json_list(row['timeline_json']),
+        'escalated': escalated,
+        'escalation_level': int(row['escalation_level'] or 0),
+        'escalated_at': row['escalated_at'],
+        'report_filename': row['report_filename'],
+        'report_download_url': f"/api/incidents/{row['id']}/report?download=1",
+        'report_view_url': f"/api/incidents/{row['id']}/report",
+        'alert_report_view_url': f"/api/incidents/{row['id']}/report",
+        'alert_report_download_url': f"/api/incidents/{row['id']}/report?download=1",
+        'chunk_started_at': row['chunk_started_at'],
+        'chunk_ended_at': row['chunk_ended_at']
+    }
+
+
+def fetch_incident_feed(role, user_id=None, alerts_only=False, limit=100):
+    conn = get_db()
+    params = []
+    conditions = ["1=1"]
+
+    if role == 'user':
+        if not user_id:
+            conn.close()
+            return []
+        conditions.append('user_id = ?')
+        params.append(user_id)
+    elif role == 'police':
+        police_username = (session.get('username') or session.get('user_username') or 'police').lower()
+        police_zone = (
+            session.get('department') or
+            conn.execute('SELECT department FROM users WHERE LOWER(username)=LOWER(?)', (police_username,)).fetchone()
+        )
+        if isinstance(police_zone, sqlite3.Row):
+            police_zone = police_zone['department']
+        police_zone = str(police_zone or 'Central Zone')
+        conditions.append("(LOWER(assigned_authority) IN (?, 'police', 'police-supervisor') OR LOWER(zone_name) = LOWER(?))")
+        params.extend([police_username, police_zone])
+
+    if alerts_only:
+        conditions.append("LOWER(COALESCE(status, 'unresolved')) NOT IN ('resolved', 'closed')")
+
+    rows = conn.execute(
+        f'''
+        SELECT *
+        FROM incidents
+        WHERE {' AND '.join(conditions)}
+        ORDER BY id DESC
+        LIMIT ?
+        ''',
+        [*params, limit]
+    ).fetchall()
+
+    incident_ids = [row['id'] for row in rows]
+    evidence_by_incident = {}
+    if incident_ids:
+        placeholders = ','.join(['?'] * len(incident_ids))
+        evidence_rows = conn.execute(
+            f'''
+            SELECT id, incident_id, frame_public_path, captured_at, confidence, weapon_type
+            FROM incident_evidence
+            WHERE incident_id IN ({placeholders})
+            ORDER BY id ASC
+            ''',
+            incident_ids
+        ).fetchall()
+        for evidence in evidence_rows:
+            evidence_by_incident.setdefault(evidence['incident_id'], []).append(evidence)
+
+    conn.close()
+    return [serialize_incident_row(row, evidence_by_incident.get(row['id'], [])) for row in rows]
+
+
+def compute_threat_level(weapon_type, confidence):
+    weapon = (weapon_type or '').lower()
+    score = float(confidence or 0)
+    if any(keyword in weapon for keyword in ['gun', 'handgun', 'pistol', 'rifle']):
+        return 'High'
+    if score >= 90:
+        return 'High'
+    if 'knife' in weapon or score >= 70:
+        return 'Medium'
+    return 'Low'
+
+
+def serialize_detection_row(row):
+    weapon_type = row['weapon_type'] or 'Unknown'
+    confidence = float(row['confidence'] or 0)
+    status = row['status'] or 'unresolved'
+    timestamp = row['timestamp'] or ''
+    return {
+        'id': row['id'],
+        'weapon_type': weapon_type,
+        'type': weapon_type,
+        'confidence': round(confidence, 2),
+        'location': row['location'] or row['image_path'] or 'Unknown location',
+        'image_path': row['image_path'] or '',
+        'output_path': row['output_path'] or '',
+        'user_id': row['user_id'],
+        'username': row['username'] or '',
+        'user_role': row['user_role'] or '',
+        'status': status,
+        'source': row['source'] or 'image',
+        'timestamp': timestamp,
+        'created_at': timestamp,
+        'forwarded_to': row['forwarded_to'],
+        'camera': row['location'] or row['image_path'] or 'Unknown camera',
+        'threat': compute_threat_level(weapon_type, confidence),
+        'detected': (weapon_type or '').lower() != 'no weapon',
+        'detection_count': 0 if (weapon_type or '').lower() == 'no weapon' else 1,
+        'history_id': row['history_id'],
+        'report_filename': row['report_filename'],
+        'report_download_url': f"/api/user/report/{row['history_id']}/download" if row['history_id'] else None,
+        'report_view_url': f"/api/history/{row['history_id']}/report" if row['history_id'] else None,
+        'alert_report_view_url': f"/api/alerts/{row['id']}/report",
+        'alert_report_download_url': f"/api/alerts/{row['id']}/report?download=1"
+    }
+
+
+def fetch_detection_feed(role, user_id=None, alerts_only=False, limit=1000):
+    conn = get_db()
+    c = conn.cursor()
+
+    conditions = ["LOWER(COALESCE(d.weapon_type, '')) != 'no weapon'"]
+    params = []
+
+    if role == 'user':
+        if not user_id:
+            conn.close()
+            return []
+        conditions.append('d.user_id = ?')
+        params.append(user_id)
+    elif role == 'police':
+        conditions.append("COALESCE(d.forwarded_to, '') = 'police'")
+
+    if alerts_only:
+        conditions.append(
+            "LOWER(COALESCE(d.status, 'unresolved')) IN ('unresolved', 'pending', 'forwarded', 'acknowledged', 'action_taken', 'resolved')"
+        )
+
+    query = f'''
+        SELECT d.id, d.weapon_type, d.confidence, d.location,
+               d.image_path, d.output_path, d.user_id, d.status,
+               d.source, d.timestamp, d.forwarded_to,
+               u.username, u.role AS user_role,
+               (
+                   SELECT h.id
+                   FROM DetectionHistory h
+                   WHERE LOWER(COALESCE(h.username, '')) = LOWER(COALESCE(u.username, ''))
+                     AND UPPER(COALESCE(h.source_type, '')) = (
+                         CASE LOWER(COALESCE(d.source, ''))
+                             WHEN 'image' THEN 'IMAGE'
+                             WHEN 'video' THEN 'VIDEO'
+                             WHEN 'webcam' THEN 'WEBCAM'
+                             ELSE UPPER(COALESCE(d.source, ''))
+                         END
+                     )
+                     AND (
+                         COALESCE(h.source_filename, '') = COALESCE(d.image_path, '')
+                         OR COALESCE(d.image_path, '') = ''
+                     )
+                   ORDER BY h.id DESC
+                   LIMIT 1
+               ) AS history_id,
+               (
+                   SELECT h.report_filename
+                   FROM DetectionHistory h
+                   WHERE LOWER(COALESCE(h.username, '')) = LOWER(COALESCE(u.username, ''))
+                     AND UPPER(COALESCE(h.source_type, '')) = (
+                         CASE LOWER(COALESCE(d.source, ''))
+                             WHEN 'image' THEN 'IMAGE'
+                             WHEN 'video' THEN 'VIDEO'
+                             WHEN 'webcam' THEN 'WEBCAM'
+                             ELSE UPPER(COALESCE(d.source, ''))
+                         END
+                     )
+                     AND (
+                         COALESCE(h.source_filename, '') = COALESCE(d.image_path, '')
+                         OR COALESCE(d.image_path, '') = ''
+                     )
+                   ORDER BY h.id DESC
+                   LIMIT 1
+               ) AS report_filename
+        FROM detections d
+        LEFT JOIN users u ON u.id = d.user_id
+        WHERE {' AND '.join(conditions)}
+        ORDER BY d.id DESC
+        LIMIT ?
+    '''
+    params.append(limit)
+    rows = c.execute(query, params).fetchall()
+    conn.close()
+    return [serialize_detection_row(row) for row in rows]
+
 @app.route('/api/detections', methods=['GET'])
 def api_detections():
     try:
-        user_id = session.get('user_id')
-        role = session.get('user_role', session.get('role', 'user')).lower()
+        role = get_session_role()
+        user_id = get_session_user_id()
+        result = fetch_detection_feed(role, user_id=user_id, alerts_only=False, limit=1000)
+        if result:
+            return jsonify(result)
+
         conn = get_db()
         c = conn.cursor()
-        # First try the detections table (most accurate for history page)
-        try:
-            if role in ['admin', 'police']:
-                c.execute('''SELECT id, weapon_type, confidence, location,
-                    image_path, output_path, status, source, timestamp, user_id
-                    FROM detections
-                    ORDER BY id DESC LIMIT 100''')
-            else:
-                c.execute('''SELECT id, weapon_type, confidence, location,
-                    image_path, output_path, status, source, timestamp, user_id
-                    FROM detections
-                    WHERE user_id = ?
-                    ORDER BY id DESC LIMIT 100''', (user_id,))
-            
-            rows = c.fetchall()
-            cols = [d[0] for d in c.description]
-            result = [dict(zip(cols, row)) for row in rows]
-            conn.close()
-            if result:
-                return jsonify(result)
-        except Exception as e:
-            pass
         # Fallback: read from DetectionHistory and reshape to match expected fields
         try:
             c.execute('''SELECT id, source_type, source_filename, detected,
                 detection_count, detection_summary, created_at
-                FROM DetectionHistory ORDER BY id DESC LIMIT 100''')
+                FROM DetectionHistory ORDER BY id DESC LIMIT 1000''')
             rows = c.fetchall()
             result = []
             for row in rows:
@@ -2214,6 +3227,7 @@ def api_detections():
                 result.append({
                     'id': row[0],
                     'weapon_type': top.get('class_name', row[1] or 'Unknown'),
+                    'type': top.get('class_name', row[1] or 'Unknown'),
                     'confidence': top.get('max_confidence', top.get('confidence', 0)),
                     'location': row[2] or 'Unknown',
                     'image_path': row[2] or '',
@@ -2221,8 +3235,14 @@ def api_detections():
                     'status': 'unresolved',
                     'source': (row[1] or 'image').lower(),
                     'timestamp': row[6] or '',
+                    'created_at': row[6] or '',
                     'detected': bool(row[3]),
-                    'detection_count': row[4] or 0
+                    'detection_count': row[4] or 0,
+                    'threat': compute_threat_level(top.get('class_name', row[1] or 'Unknown'), top.get('max_confidence', top.get('confidence', 0))),
+                    'forwarded_to': None,
+                    'username': '',
+                    'user_role': '',
+                    'camera': row[2] or 'Unknown'
                 })
             conn.close()
             return jsonify(result)
@@ -2256,44 +3276,70 @@ def api_detections_old():
 @app.route('/api/alerts', methods=['GET'])
 def api_alerts():
     try:
-        conn = get_db()
-        c = conn.cursor()
-        for table in ['detections', 'detection_results', 'Report']:
-            try:
-                try:
-                    c.execute(f"SELECT * FROM {table} WHERE status='pending' OR status='critical' ORDER BY id DESC LIMIT 20")
-                except Exception:
-                    c.execute(f'SELECT * FROM {table} ORDER BY id DESC LIMIT 20')
-                rows = c.fetchall()
-                cols = [d[0] for d in c.description]
-                conn.close()
-                return jsonify([dict(zip(cols, row)) for row in rows])
-            except Exception:
-                continue
-        conn.close()
-        return jsonify([])
+        role = get_session_role()
+        user_id = get_session_user_id()
+        return jsonify(fetch_incident_feed(role, user_id=user_id, alerts_only=True, limit=100))
     except Exception:
         return jsonify([])
+
+
+@app.route('/api/alerts/stream', methods=['GET'])
+def api_alerts_stream():
+    role = get_session_role()
+    user_id = get_session_user_id()
+
+    def event_stream():
+        last_payload = None
+        while True:
+            try:
+                payload = json.dumps({
+                    'generated_at': iso_now(),
+                    'alerts': fetch_incident_feed(role, user_id=user_id, alerts_only=True, limit=100)
+                })
+                if payload != last_payload:
+                    yield f"event: alerts\ndata: {payload}\n\n"
+                    last_payload = payload
+            except GeneratorExit:
+                break
+            except Exception as exc:
+                yield f"event: error\ndata: {json.dumps({'error': str(exc), 'generated_at': iso_now()})}\n\n"
+            time.sleep(1)
+
+    return Response(event_stream(), mimetype='text/event-stream')
+
+
+def update_incident_status(aid, status, response_status=None):
+    conn = get_db()
+    try:
+        incident = conn.execute('SELECT timeline_json FROM incidents WHERE id = ?', (aid,)).fetchone()
+        if incident is None:
+            return False
+        timeline = append_timeline_event(
+            incident['timeline_json'],
+            status,
+            f"Incident status updated to {status}",
+            actor=session.get('username') or session.get('user_username') or 'system'
+        )
+        conn.execute(
+            '''
+            UPDATE incidents
+            SET status = ?, response_status = ?, timeline_json = ?, updated_at = ?
+            WHERE id = ?
+            ''',
+            (status, response_status or status, timeline, iso_now(), aid)
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 @app.route('/api/alerts/<int:aid>/acknowledge', methods=['POST','OPTIONS'])
 def ack_alert(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
-        conn = get_db()
-        c = conn.cursor()
-        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        updated = False
-        for t in ['detections','alerts']:
-            if t in tables:
-                result = c.execute(f"UPDATE {t} SET status='acknowledged' WHERE id=?", (aid,))
-                if result.rowcount > 0:
-                    updated = True
-                    break
-        conn.commit()
-        conn.close()
-        print(f"Alert {aid} acknowledged: {updated}")
-        return jsonify({'success': True, 'id': aid, 'status': 'acknowledged'})
+        updated = update_incident_status(aid, 'acknowledged', response_status='acknowledged')
+        return jsonify({'success': updated, 'id': aid, 'status': 'acknowledged'})
     except Exception as e:
         print(f"Ack error: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -2303,17 +3349,8 @@ def resolve_alert_route(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
-        conn = get_db()
-        c = conn.cursor()
-        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        for t in ['detections','alerts']:
-            if t in tables:
-                result = c.execute(f"UPDATE {t} SET status='resolved' WHERE id=?", (aid,))
-                if result.rowcount > 0:
-                    break
-        conn.commit()
-        conn.close()
-        return jsonify({'success': True, 'id': aid, 'status': 'resolved'})
+        updated = update_incident_status(aid, 'resolved', response_status='resolved')
+        return jsonify({'success': updated, 'id': aid, 'status': 'resolved'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -2322,17 +3359,8 @@ def action_taken_route(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
-        conn = get_db()
-        c = conn.cursor()
-        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        for t in ['detections','alerts']:
-            if t in tables:
-                result = c.execute(f"UPDATE {t} SET status='action_taken' WHERE id=?", (aid,))
-                if result.rowcount > 0:
-                    break
-        conn.commit()
-        conn.close()
-        return jsonify({'success': True, 'id': aid, 'status': 'action_taken'})
+        updated = update_incident_status(aid, 'action_taken', response_status='action_taken')
+        return jsonify({'success': updated, 'id': aid, 'status': 'action_taken'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -2342,16 +3370,33 @@ def forward_alert_route(aid):
         return '', 200
     try:
         conn = get_db()
-        c = conn.cursor()
-        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        for t in ['detections','alerts']:
-            if t in tables:
-                result = c.execute(f"UPDATE {t} SET status='forwarded' WHERE id=?", (aid,))
-                if result.rowcount > 0:
-                    break
+        incident = conn.execute('SELECT timeline_json FROM incidents WHERE id = ?', (aid,)).fetchone()
+        if incident is None:
+            conn.close()
+            return jsonify({'success': False, 'error': 'Incident not found'}), 404
+        timeline = append_timeline_event(
+            incident['timeline_json'],
+            'forwarded',
+            'Incident escalated to higher authority',
+            actor=session.get('username') or session.get('user_username') or 'system'
+        )
+        conn.execute(
+            '''
+            UPDATE incidents
+            SET status = 'forwarded',
+                response_status = 'forwarded',
+                assigned_authority = 'police-supervisor',
+                escalation_level = CASE WHEN COALESCE(escalation_level, 0) < 1 THEN 1 ELSE escalation_level END,
+                escalated_at = COALESCE(escalated_at, ?),
+                timeline_json = ?,
+                updated_at = ?
+            WHERE id = ?
+            ''',
+            (iso_now(), timeline, iso_now(), aid)
+        )
         conn.commit()
         conn.close()
-        return jsonify({'success': True, 'id': aid, 'status': 'forwarded'})
+        return jsonify({'success': True, 'id': aid, 'status': 'forwarded', 'forwarded_to': 'police-supervisor'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -2361,17 +3406,56 @@ def delete_alert_route(aid):
         return '', 200
     try:
         conn = get_db()
-        c = conn.cursor()
-        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        for t in ['detections','alerts']:
-            if t in tables:
-                c.execute(f"DELETE FROM {t} WHERE id=?", (aid,))
-                break
+        conn.execute('DELETE FROM incidents WHERE id = ?', (aid,))
         conn.commit()
         conn.close()
         return jsonify({'success': True})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/incidents/<int:incident_id>/report', methods=['GET', 'OPTIONS'])
+@app.route('/api/alerts/<int:incident_id>/report', methods=['GET', 'OPTIONS'])
+def alert_report_route(incident_id):
+    if request.method == 'OPTIONS':
+        return '', 200
+
+    if not (session.get('user_id') or session.get('username') or session.get('user_username') or session.get('is_admin_logged_in')):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = get_db()
+        row = conn.execute('SELECT report_path, report_filename FROM incidents WHERE id = ?', (incident_id,)).fetchone()
+        conn.close()
+
+        if row is None:
+            return jsonify({'error': 'Alert not found'}), 404
+
+        report_path = row['report_path']
+        report_filename = row['report_filename']
+        if report_path:
+            resolved_path = os.path.abspath(report_path)
+            if not os.path.exists(resolved_path):
+                fallback_path = os.path.join(REPORTS_DIR, report_filename or '')
+                resolved_path = fallback_path if os.path.exists(fallback_path) else None
+            if resolved_path:
+                return send_file(
+                    resolved_path,
+                    mimetype='application/pdf',
+                    as_attachment=bool(request.args.get('download')),
+                    download_name=report_filename or os.path.basename(resolved_path)
+                )
+
+        generated_name, generated_path = generate_incident_report(incident_id)
+        return send_file(
+            generated_path,
+            mimetype='application/pdf',
+            as_attachment=bool(request.args.get('download')),
+            download_name=generated_name
+        )
+    except Exception as e:
+        print(f"Alert report error: {e}")
+        return jsonify({'error': str(e)}), 500
 
 @app.route('/api/reports', methods=['GET'])
 def api_reports():
@@ -2388,29 +3472,73 @@ def api_reports():
     except Exception as e:
         return jsonify([])
 
+
+@app.route('/police/reports/export.csv')
+def police_reports_export_csv():
+    guard = police_access_guard()
+    if guard is not None:
+        return guard
+
+    incidents = fetch_incident_feed('police', alerts_only=False, limit=1000)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        'Incident ID', 'Status', 'Response Status', 'Weapon/Object', 'Confidence',
+        'Zone', 'Camera ID', 'Location', 'Source', 'Detections', 'Evidence Frames',
+        'First Detected', 'Last Detected', 'Assigned Authority', 'Escalated'
+    ])
+    for item in incidents:
+        writer.writerow([
+            item.get('external_id'),
+            item.get('status'),
+            item.get('response_status'),
+            item.get('weapon_type'),
+            item.get('confidence'),
+            item.get('zone_name'),
+            item.get('camera_id'),
+            item.get('camera_location'),
+            item.get('source'),
+            item.get('detection_count'),
+            item.get('evidence_count'),
+            item.get('timestamp'),
+            item.get('last_detected_at'),
+            item.get('assigned_authority'),
+            'Yes' if item.get('escalated') else 'No'
+        ])
+    output.seek(0)
+    return Response(
+        output.getvalue(),
+        mimetype='text/csv',
+        headers={'Content-Disposition': 'attachment; filename=sentinel_incidents.csv'}
+    )
+
 @app.route('/api/report/<int:rid>/pdf', methods=['GET'])
 def get_report_pdf(rid):
     try:
+        # rid is the index + 1 in the sorted list of PDF files
         reports_dir = os.path.join(os.path.dirname(__file__), 'reports')
         if not os.path.exists(reports_dir):
             return jsonify({'error':'No reports found'}), 404
         files = sorted([f for f in os.listdir(reports_dir) if f.lower().endswith('.pdf')])
-        if rid <= len(files) and rid > 0:
+        if 0 < rid <= len(files):
+            filename = files[rid-1]
+            # Use send_from_directory for better reliability and security
             return send_from_directory(
                 os.path.abspath(reports_dir),
-                files[rid-1],
-                as_attachment=False,
+                filename,
+                as_attachment=True,
+                download_name=filename,
                 mimetype='application/pdf'
             )
         return jsonify({'error': 'Report not found'}), 404
     except Exception as e:
+        print(f"Error in get_report_pdf: {e}")
         return jsonify({'error': str(e)}), 500
 
 @app.route('/generate_report', methods=['POST'])
 def generate_report_api():
     try:
-        from reportlab.lib.pagesizes import A4
-        from reportlab.pdfgen import canvas
+        ensure_reportlab()
         import io
         from datetime import datetime
         
@@ -2515,18 +3643,96 @@ def generate_report_api():
           download_name=filename
         )
         
+    except RuntimeError as e:
+        return jsonify({'error': str(e)}), 503
     except Exception as e:
         print(f"Report error: {e}")
         import traceback
         traceback.print_exc()
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/user/report/<int:history_id>/download', methods=['GET','OPTIONS'])
+def api_download_user_report(history_id):
+    if request.method == 'OPTIONS':
+        return '', 200
+    # Allow download if ANY session exists (admin/police/user)
+    if not any(session.get(k) for k in ['user_id', 'username', 'is_user_logged_in']):
+        return jsonify({'error': 'Not logged in'}), 401
+    try:
+        conn = get_db()
+        row = conn.execute(
+            'SELECT report_path, report_filename FROM DetectionHistory WHERE id = ?',
+            (history_id,)
+        ).fetchone()
+        conn.close()
+        if not row:
+            print(f"Report ID {history_id} not found in DetectionHistory")
+            return jsonify({'error': 'Report record not found'}), 404
+        
+        # Ensure path is absolute for send_file
+        report_path = os.path.abspath(row['report_path'])
+        if not os.path.exists(report_path):
+            print(f"File missing at path: {report_path}")
+            # Try searching in reports directory just in case it moved
+            reports_dir = os.path.join(os.path.dirname(__file__), 'reports')
+            fallback_path = os.path.join(reports_dir, row['report_filename'])
+            if os.path.exists(fallback_path):
+                report_path = fallback_path
+            else:
+                return jsonify({'error': 'PDF file missing on server'}), 404
+                
+        return send_file(
+            report_path,
+            mimetype='application/pdf',
+            as_attachment=True,
+            download_name=row['report_filename']
+        )
+    except Exception as e:
+        print(f"Error in api_download_user_report: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/history/<int:history_id>/report', methods=['GET', 'OPTIONS'])
+def api_view_history_report(history_id):
+    if request.method == 'OPTIONS':
+        return '', 200
+
+    if not (session.get('user_id') or session.get('username') or session.get('user_username') or session.get('is_admin_logged_in')):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = get_db()
+        row = conn.execute(
+            'SELECT report_path, report_filename FROM DetectionHistory WHERE id = ?',
+            (history_id,)
+        ).fetchone()
+        conn.close()
+
+        if row is None:
+            return jsonify({'error': 'Report not found'}), 404
+
+        report_path = os.path.abspath(row['report_path'])
+        if not os.path.exists(report_path):
+            fallback_path = os.path.join(REPORTS_DIR, row['report_filename'])
+            if os.path.exists(fallback_path):
+                report_path = fallback_path
+            else:
+                return jsonify({'error': 'Report file is missing on disk'}), 404
+
+        return send_file(
+            report_path,
+            mimetype='application/pdf',
+            as_attachment=False,
+            download_name=row['report_filename']
+        )
+    except Exception as e:
+        print(f"Error in api_view_history_report: {e}")
+        return jsonify({'error': str(e)}), 500
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Flask app exposing yolov8 models")
     parser.add_argument("--port", default=5000, type=int, help="port number")
     args = parser.parse_args()
-    #model = torch.hub.load('.', 'custom','best.pt', source='local')
-    model = YOLO('best.pt')
     init_admin_db()
     init_db()
-    app.run(host="0.0.0.0", port=args.port) 
+    app.run(host="0.0.0.0", port=args.port)

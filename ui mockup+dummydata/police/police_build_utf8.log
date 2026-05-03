@@ -1,0 +1,170 @@
+﻿
+> my-project@0.1.0 build
+> next build
+
+node.exe : ΓÜá `eslint` 
+configuration in 
+next.config.mjs is no 
+longer supported. See 
+more info here: https://ne
+xtjs.org/docs/app/api-refe
+rence/cli/next#next-lint-o
+ptions
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo        
+      : NotSpecified: (Γ  
+  Üá `eslint` co...xt-l   
+ int-options:String) [    
+], RemoteException
+    + FullyQualifiedError 
+   Id : NativeCommandErr  
+  or
+ 
+ΓÜá Invalid 
+next.config.mjs options 
+detected: 
+ΓÜá     Unrecognized 
+key(s) in object: 'eslint'
+ΓÜá See more info here: ht
+tps://nextjs.org/docs/mess
+ages/invalid-next-config
+ΓÜá Warning: Next.js 
+inferred your workspace 
+root, but it may not be 
+correct.
+ We detected multiple 
+lockfiles and selected 
+the directory of C:\Users\
+ASUS\package-lock.json as 
+the root directory.
+ To silence this warning, 
+set `turbopack.root` in 
+your Next.js config, or 
+consider removing one of 
+the lockfiles if it's not 
+needed.
+   See https://nextjs.org/
+docs/app/api-reference/con
+fig/next-config-js/turbopa
+ck#root-directory for 
+more information.
+ Detected additional 
+lockfiles: 
+   * C:\Users\ASUS\Downloa
+ds\Dataset Weapon 
+Detection\Dataset Weapon 
+Detection\ui mockup+dummyd
+ata\police\package-lock.js
+on
+
+Γû▓ Next.js 16.1.6 (Turbopack)
+
+  Creating an optimized production build ...
+
+> Build error occurred
+Error: Turbopack build 
+failed with 2 errors:
+./Downloads/Dataset 
+Weapon Detection/Dataset 
+Weapon Detection/ui mockup
++dummydata/police/app/aler
+ts/page.tsx:78:10
+Parsing ecmascript source 
+code failed
+[0m [90m 76 |[39m 
+[32m    try {[39m
+ [90m 77 |[39m [32m    
+  const res = await 
+fetch([39m
+[31m[1m>[22m[39m[90m 
+78 |[39m [32m        `[
+39mhttp[33m:[39m[90m//l
+ocalhost:5000/api/alerts/$
+{id}/${action}`,[39m
+ [90m    |[39m          
+[31m[1m^[22m[39m[31m
+[1m^[22m[39m[31m[1m^[
+22m[39m[31m[1m^[22m[3
+9m
+ [90m 79 |[39m         
+{ method[33m:[39m [32m"
+POST"[39m[33m,[39m 
+headers[33m:[39m { [32m
+"Content-Type"[39m[33m:
+[39m [32m"application/jso
+n"[39m }[33m,[39m 
+credentials[33m:[39m 
+[32m"include"[39m }
+ [90m 80 |[39m       )
+ [90m 81 |[39m       
+[36mconst[39m data 
+[33m=[39m 
+[36mawait[39m 
+res[33m.[39mjson()[0m
+
+Expected ',', got 'ident'
+
+
+./Downloads/Dataset 
+Weapon Detection/Dataset 
+Weapon Detection/ui mockup
++dummydata/police/app/repo
+rts/page.tsx:18:32
+Parsing ecmascript source 
+code failed
+[0m [90m 16 |[39m 
+[32m  const 
+handleDownload = async 
+(reportId:any) => {[39m
+ [90m 17 |[39m [32m    
+try {[39m
+[31m[1m>[22m[39m[90m 
+18 |[39m [32m      
+const res = await fetch(`
+[39mhttp[33m:[39m[90m//
+localhost:5000/api/report/
+${reportId}/pdf`,{credenti
+als:"include"})[39m
+ [90m    |[39m          
+                      [31
+m[1m^[22m[39m[31m[1m^
+[22m[39m[31m[1m^[22m
+[39m[31m[1m^[22m[39m
+ [90m 19 |[39m       
+[36mconst[39m blob 
+[33m=[39m 
+[36mawait[39m 
+res[33m.[39mblob()
+ [90m 20 |[39m       
+[36mconst[39m url 
+[33m=[39m [33mURL[39m
+[33m.[39mcreateObjectURL(
+blob)
+ [90m 21 |[39m       
+[36mconst[39m a 
+[33m=[39m document[33m.
+[39mcreateElement([32m"a
+"[39m)[0m
+
+Expected ',', got 'ident'
+
+
+    at <unknown> 
+(./Downloads/Dataset 
+Weapon Detection/Dataset 
+Weapon Detection/ui mockup
++dummydata/police/app/aler
+ts/page.tsx:78:10)
+    at <unknown> 
+(./Downloads/Dataset 
+Weapon Detection/Dataset 
+Weapon Detection/ui mockup
++dummydata/police/app/repo
+rts/page.tsx:18:32)

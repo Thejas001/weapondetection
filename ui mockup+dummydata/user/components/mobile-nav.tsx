@@ -32,11 +32,11 @@ export function MobileNav() {
   const [open, setOpen] = useState(false)
 
   const handleLogout = async () => {
-    await fetch('http://localhost:5000/api/logout', {
+    await fetch(`http://${window.location.hostname}:5000/api/logout', {
       method: 'POST',
       credentials: 'include'
     })
-    window.location.href = 'http://localhost:5000'
+    window.location.href = `http://${window.location.hostname}:5000'
   }
 
   return (

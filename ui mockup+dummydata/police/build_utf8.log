@@ -1,0 +1,96 @@
+﻿
+> my-project@0.1.0 build
+> next build
+
+node.exe : ΓÜá `eslint` 
+configuration in 
+next.config.mjs is no 
+longer supported. See 
+more info here: https://ne
+xtjs.org/docs/app/api-refe
+rence/cli/next#next-lint-o
+ptions
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo        
+      : NotSpecified: (Γ  
+  Üá `eslint` co...xt-l   
+ int-options:String) [    
+], RemoteException
+    + FullyQualifiedError 
+   Id : NativeCommandErr  
+  or
+ 
+ΓÜá Invalid 
+next.config.mjs options 
+detected: 
+ΓÜá     Unrecognized 
+key(s) in object: 'eslint'
+ΓÜá See more info here: ht
+tps://nextjs.org/docs/mess
+ages/invalid-next-config
+ΓÜá Warning: Next.js 
+inferred your workspace 
+root, but it may not be 
+correct.
+ We detected multiple 
+lockfiles and selected 
+the directory of C:\Users\
+ASUS\package-lock.json as 
+the root directory.
+ To silence this warning, 
+set `turbopack.root` in 
+your Next.js config, or 
+consider removing one of 
+the lockfiles if it's not 
+needed.
+   See https://nextjs.org/
+docs/app/api-reference/con
+fig/next-config-js/turbopa
+ck#root-directory for 
+more information.
+ Detected additional 
+lockfiles: 
+   * C:\Users\ASUS\Downloa
+ds\Dataset Weapon 
+Detection\Dataset Weapon 
+Detection\ui mockup+dummyd
+ata\police\package-lock.js
+on
+
+Γû▓ Next.js 16.1.6 (Turbopack)
+
+  Creating an optimized production build ...
+Γ£ô Compiled successfully in 3.4s
+  Skipping validation of types
+  Collecting page data using 11 workers ...
+  Generating static pages using 11 workers (0/9) ...
+Error occurred 
+prerendering page 
+"/login". Read more: https
+://nextjs.org/docs/message
+s/prerender-error
+ReferenceError: window is 
+not defined
+    at d (C:\Users\ASUS\Do
+wnloads\Dataset Weapon 
+Detection\Dataset Weapon 
+Detection\ui mockup+dummyd
+ata\police\.next\server\ch
+unks\ssr\[root-of-the-serv
+er]__c62daf0f._.js:1:3758)
+ {
+  digest: '2017286018'
+}
+Export encountered an 
+error on /login/page: 
+/login, exiting the build.
+Γ¿» Next.js build worker 
+exited with code: 1 and 
+signal: null

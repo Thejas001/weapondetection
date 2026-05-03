@@ -65,6 +65,14 @@
       </div>
 
       <div class="panel p-5">
+        {% if detection_error %}
+        <div class="mb-4 bg-red-950 border border-red-800 rounded-lg p-4">
+          <div class="text-sm font-semibold text-red-200">{{ detection_error }}</div>
+          {% if detection_details %}
+          <div class="text-xs text-red-300 mt-2 break-words">{{ detection_details }}</div>
+          {% endif %}
+        </div>
+        {% else %}
         <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
           <img src="{{ url_for('police_video_feed') }}" alt="Police Live Webcam" class="w-full rounded" />
         </div>
@@ -72,6 +80,7 @@
         <form action="{{ url_for('police_stop') }}" method="POST" class="mt-4">
           <button class="px-4 py-2 rounded bg-red-600 hover:bg-red-500 text-sm font-semibold" type="submit">Stop</button>
         </form>
+        {% endif %}
 
         {% if report_details %}
         <div class="mt-6 bg-slate-950 border border-slate-800 rounded-lg p-4">

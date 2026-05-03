@@ -7,17 +7,28 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
   <style>
-    body { background-color: #0f172a; color: #e2e8f0; }
-    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
-    .active-link { background: #2563eb; color: #ffffff; }
+    body { background: radial-gradient(circle at top, #172554 0%, #020617 55%, #000000 100%); color: #e2e8f0; }
+    .panel { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 1rem; }
+    .active-link { background: #dc2626; color: #ffffff; }
     .muted { color: #94a3b8; }
+    .alert-pulse { animation: alertPulse 1s infinite; }
+    .incident-active { box-shadow: 0 0 0 1px rgba(248,113,113,.35), 0 0 30px rgba(239,68,68,.18); }
+    @keyframes alertPulse {
+      0% { box-shadow: 0 0 0 0 rgba(248,113,113,0.45); }
+      70% { box-shadow: 0 0 0 14px rgba(248,113,113,0); }
+      100% { box-shadow: 0 0 0 0 rgba(248,113,113,0); }
+    }
   </style>
 </head>
 <body class="min-h-screen">
-  <div class="flex">
-    <aside class="w-72 min-h-screen panel m-4 p-4">
+  <audio id="alert-audio" loop preload="auto">
+    <source src="/mixkit-urgent-simple-tone-loop-2976.wav" type="audio/wav">
+  </audio>
+
+  <div class="flex flex-col xl:flex-row">
+    <aside class="w-full xl:w-72 xl:min-h-screen panel m-4 p-4">
       <div class="flex items-center gap-3 mb-8">
-        <div class="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center">
+        <div class="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center">
           <i class="fas fa-shield-alt text-white"></i>
         </div>
         <div>
@@ -27,106 +38,240 @@
       </div>
 
       <nav class="space-y-2 text-sm">
-        <a href="{{ url_for('police_dash') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'dashboard' else '' }}">
-          <i class="fas fa-table-columns"></i><span>Dashboard</span>
-        </a>
-        <a href="{{ url_for('police_alerts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'alerts' else '' }}">
-          <i class="fas fa-triangle-exclamation"></i><span>Alerts</span>
-        </a>
-        <a href="{{ url_for('police_livecam') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'livecam' else '' }}">
-          <i class="fas fa-video"></i><span>Live Cam</span>
-        </a>
-        <a href="{{ url_for('police_reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'reports' else '' }}">
-          <i class="fas fa-file-lines"></i><span>Reports</span>
-        </a>
-        <a href="{{ url_for('police_history') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'history' else '' }}">
-          <i class="fas fa-clock-rotate-left"></i><span>History</span>
-        </a>
+        <a href="{{ url_for('police_dash') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'dashboard' else '' }}"><i class="fas fa-table-columns"></i><span>Dashboard</span></a>
+        <a href="{{ url_for('police_alerts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'alerts' else '' }}"><i class="fas fa-triangle-exclamation"></i><span>Alerts</span></a>
+        <a href="{{ url_for('police_livecam') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'livecam' else '' }}"><i class="fas fa-video"></i><span>Live Cam</span></a>
+        <a href="{{ url_for('police_reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'reports' else '' }}"><i class="fas fa-file-lines"></i><span>Reports</span></a>
+        <a href="{{ url_for('police_history') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 {{ 'active-link' if active_page == 'history' else '' }}"><i class="fas fa-clock-rotate-left"></i><span>History</span></a>
       </nav>
 
       <div class="mt-8 pt-6 border-t border-slate-700">
-        <a href="{{ url_for('user_logout') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 text-red-300">
-          <i class="fas fa-right-from-bracket"></i><span>Logout</span>
-        </a>
+        <a href="{{ url_for('user_logout') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-700 text-red-300"><i class="fas fa-right-from-bracket"></i><span>Logout</span></a>
       </div>
     </aside>
 
     <main class="flex-1 p-4 md:p-8">
-      <div class="flex items-center justify-between mb-6">
-        <div>
-          <h2 class="text-2xl md:text-3xl font-bold text-white">Police Dashboard</h2>
-          <p class="muted text-sm">Real-time weapon detection alerts and event history</p>
+      <div id="global-banner" class="hidden mb-6 rounded-2xl border border-red-400/40 bg-red-500/15 p-4 alert-pulse">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <p class="text-xs uppercase tracking-[0.2em] text-red-200">Live Push Alert</p>
+            <h2 class="text-xl font-bold text-white">Unacknowledged weapon incidents require action</h2>
+            <p class="text-sm text-red-100/90">Alerts remain active until acknowledged or resolved. Audio and visual warnings continue automatically.</p>
+          </div>
+          <div class="text-right">
+            <p class="text-xs text-red-200">Active Incidents</p>
+            <p id="banner-count" class="text-3xl font-bold text-white">0</p>
+          </div>
         </div>
       </div>
 
-      <section class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-6">
+        <div>
+          <h2 class="text-2xl md:text-3xl font-bold text-white">Police Dashboard</h2>
+          <p class="muted text-sm">Zone-routed persistent incidents with live evidence, escalation, and report access.</p>
+        </div>
+        <div class="text-sm muted">
+          <span id="stream-status">Connecting to live stream...</span>
+        </div>
+      </div>
+
+      <section class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div class="panel p-5">
-          <p class="text-sm muted">Total Alerts</p>
-          <p class="text-3xl font-bold text-red-400 mt-2">{{ total_alerts }}</p>
+          <p class="text-sm muted">Active Alerts</p>
+          <p id="metric-active" class="text-3xl font-bold text-red-400 mt-2">{{ total_alerts }}</p>
         </div>
         <div class="panel p-5">
           <p class="text-sm muted">Critical Alerts</p>
-          <p class="text-3xl font-bold text-orange-400 mt-2">{{ critical_alerts }}</p>
+          <p id="metric-critical" class="text-3xl font-bold text-orange-400 mt-2">{{ critical_alerts }}</p>
+        </div>
+        <div class="panel p-5">
+          <p class="text-sm muted">Escalated</p>
+          <p id="metric-escalated" class="text-3xl font-bold text-amber-300 mt-2">0</p>
         </div>
         <div class="panel p-5">
           <p class="text-sm muted">Monitoring Status</p>
-          <p class="text-2xl font-bold text-emerald-400 mt-2">ACTIVE</p>
+          <p class="text-2xl font-bold text-emerald-400 mt-2">LIVE</p>
         </div>
       </section>
 
-      <section class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <section class="grid grid-cols-1 2xl:grid-cols-[1.5fr_1fr] gap-6">
         <div class="panel p-5">
           <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-white">Recent Alerts</h3>
-            <span class="text-xs muted">Latest high-risk (&gt;80%)</span>
+            <h3 class="text-lg font-semibold text-white">Persistent Incident Queue</h3>
+            <span class="text-xs muted">Push-updated until acknowledged</span>
           </div>
-          <div class="space-y-3 max-h-[460px] overflow-auto pr-1">
-            {% if alerts %}
-              {% for alert in alerts %}
-                <div class="rounded-lg bg-slate-800 border border-slate-700 p-3">
-                  <div class="flex items-center justify-between">
-                    <p class="font-semibold text-red-300">{{ alert.weapon_label }}</p>
-                    <span class="text-xs px-2 py-1 rounded bg-red-900/50 text-red-200">{{ alert.confidence_pct }}%</span>
-                  </div>
-                  <p class="text-sm text-slate-300 mt-1">User: {{ alert.username }}</p>
-                  <p class="text-sm muted mt-1">{{ alert.location }}</p>
-                  <p class="text-xs muted mt-1">{{ alert.timestamp }}</p>
-                </div>
-              {% endfor %}
-            {% else %}
-              <p class="muted text-sm">No alerts available.</p>
-            {% endif %}
-          </div>
+          <div id="incident-list" class="space-y-4 max-h-[70vh] overflow-auto pr-1"></div>
         </div>
 
-        <div class="panel p-5">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-semibold text-white">Recent Events</h3>
-            <span class="text-xs muted">Latest 20 events</span>
+        <div class="space-y-6">
+          <div class="panel p-5">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-semibold text-white">Latest Timeline</h3>
+              <span class="text-xs muted">Most recent system events</span>
+            </div>
+            <div id="event-list" class="space-y-3 max-h-[34vh] overflow-auto pr-1"></div>
           </div>
-          <div class="space-y-3 max-h-[460px] overflow-auto pr-1">
-            {% if events %}
-              {% for event in events %}
-                <div class="rounded-lg bg-slate-800 border border-slate-700 p-3">
-                  <div class="flex items-center justify-between">
-                    <p class="font-semibold text-blue-300">{{ event.weapon_label }}</p>
-                    <span class="text-xs px-2 py-1 rounded bg-blue-900/50 text-blue-200">{{ event.source_kind }}</span>
-                  </div>
-                  <p class="text-sm text-slate-300 mt-1">User: {{ event.username }}</p>
-                  <p class="text-sm muted mt-1">{{ event.location }}</p>
-                  <div class="flex items-center justify-between mt-1">
-                    <p class="text-xs muted">{{ event.timestamp }}</p>
-                    <p class="text-xs muted">{{ event.confidence_pct }}%</p>
-                  </div>
-                </div>
-              {% endfor %}
-            {% else %}
-              <p class="muted text-sm">No events available.</p>
-            {% endif %}
+
+          <div class="panel p-5">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-semibold text-white">Response Rules</h3>
+              <span class="text-xs muted">Automated flow</span>
+            </div>
+            <div class="space-y-3 text-sm text-slate-300">
+              <p>Zone routing sends incidents only to the mapped authority or shared zone handlers.</p>
+              <p>Evidence collection stores multiple frames, timestamps, camera metadata, threat score, and action timeline.</p>
+              <p>Escalation promotes an unattended incident to higher authority after {{ 30 }} seconds.</p>
+            </div>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <script>
+    const initialAlerts = {{ alerts|tojson }};
+    const initialEvents = {{ events|tojson }};
+    const incidentList = document.getElementById('incident-list');
+    const eventList = document.getElementById('event-list');
+    const streamStatus = document.getElementById('stream-status');
+    const banner = document.getElementById('global-banner');
+    const bannerCount = document.getElementById('banner-count');
+    const metricActive = document.getElementById('metric-active');
+    const metricCritical = document.getElementById('metric-critical');
+    const metricEscalated = document.getElementById('metric-escalated');
+    const alertAudio = document.getElementById('alert-audio');
+
+    function renderEvents(items) {
+      eventList.innerHTML = '';
+      if (!items.length) {
+        eventList.innerHTML = '<p class="muted text-sm">No events recorded yet.</p>';
+        return;
+      }
+      items.slice(0, 12).forEach((item) => {
+        const node = document.createElement('div');
+        node.className = 'rounded-xl bg-slate-900/80 border border-slate-700 p-3';
+        node.innerHTML = `
+          <div class="flex items-center justify-between gap-3">
+            <p class="font-semibold text-blue-200">${item.weapon_type || item.weapon_label || 'Incident'}</p>
+            <span class="text-xs text-slate-400">${item.last_detected_at || item.timestamp || ''}</span>
+          </div>
+          <p class="text-sm text-slate-300 mt-1">${item.camera_location || item.location || 'Unknown location'}</p>
+          <p class="text-xs text-slate-400 mt-1">Zone: ${item.zone_name || 'Central Zone'} | Status: ${item.status || 'unresolved'}</p>
+        `;
+        eventList.appendChild(node);
+      });
+    }
+
+    function renderAlerts(items) {
+      incidentList.innerHTML = '';
+      const critical = items.filter((item) => Number(item.confidence || 0) >= 90).length;
+      const escalated = items.filter((item) => item.escalated).length;
+      metricActive.textContent = String(items.length);
+      metricCritical.textContent = String(critical);
+      metricEscalated.textContent = String(escalated);
+      bannerCount.textContent = String(items.length);
+      banner.classList.toggle('hidden', items.length === 0);
+
+      if (items.length) {
+        alertAudio.play().catch(() => {});
+      } else {
+        alertAudio.pause();
+        alertAudio.currentTime = 0;
+      }
+
+      if (!items.length) {
+        incidentList.innerHTML = '<p class="muted text-sm">No active alerts. Monitoring remains live.</p>';
+        return;
+      }
+
+      items.forEach((item) => {
+        const evidence = (item.evidence_frames || []).map((frame) => `
+          <a href="${frame.frame_path}" target="_blank" class="block">
+            <img src="${frame.frame_path}" alt="Evidence frame" class="h-20 w-full rounded-lg object-cover border border-slate-700">
+          </a>
+        `).join('');
+
+        const timeline = (item.timeline || []).slice(-4).reverse().map((entry) => `
+          <div class="text-xs text-slate-300">${entry.time || ''} | ${entry.status || ''} | ${entry.note || ''}</div>
+        `).join('');
+
+        const escalatedBadge = item.escalated
+          ? '<span class="text-xs px-2 py-1 rounded-full bg-amber-400/15 text-amber-200 border border-amber-400/30">Escalated</span>'
+          : '';
+
+        const node = document.createElement('article');
+        node.className = 'rounded-2xl bg-slate-950/85 border border-red-500/25 p-4 incident-active';
+        node.innerHTML = `
+          <div class="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
+            <div class="flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs uppercase tracking-[0.2em] text-red-200">${item.external_id || 'INCIDENT'}</span>
+                <span class="text-xs px-2 py-1 rounded-full bg-red-500/15 text-red-200 border border-red-500/30">${item.status || 'unresolved'}</span>
+                ${escalatedBadge}
+              </div>
+              <h4 class="text-xl font-bold text-white mt-2">${item.weapon_type || 'Unknown object'} <span class="text-red-300">${Number(item.confidence || 0).toFixed(2)}%</span></h4>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm mt-3 text-slate-300">
+                <p><span class="text-slate-400">Camera ID:</span> ${item.camera_id || 'N/A'}</p>
+                <p><span class="text-slate-400">Location:</span> ${item.camera_location || item.location || 'N/A'}</p>
+                <p><span class="text-slate-400">Zone:</span> ${item.zone_name || 'N/A'}</p>
+                <p><span class="text-slate-400">Assigned:</span> ${item.assigned_authority || 'police'}</p>
+                <p><span class="text-slate-400">Detected:</span> ${item.timestamp || ''}</p>
+                <p><span class="text-slate-400">Last Seen:</span> ${item.last_detected_at || ''}</p>
+                <p><span class="text-slate-400">Evidence Frames:</span> ${item.evidence_count || 0}</p>
+                <p><span class="text-slate-400">Chunk Window:</span> ${item.chunk_started_at || 'live'} to ${item.chunk_ended_at || 'ongoing'}</p>
+              </div>
+              <div class="mt-4">
+                <p class="text-sm font-semibold text-white mb-2">Timeline</p>
+                <div class="space-y-1">${timeline || '<div class="text-xs text-slate-400">No timeline entries yet.</div>'}</div>
+              </div>
+            </div>
+            <div class="xl:w-72">
+              <div class="grid grid-cols-2 gap-2">${evidence || '<div class="col-span-2 text-xs text-slate-400">Evidence is being collected.</div>'}</div>
+              <div class="grid grid-cols-2 gap-2 mt-4">
+                <button data-action="acknowledge" data-id="${item.id}" class="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold">Acknowledge</button>
+                <button data-action="action_taken" data-id="${item.id}" class="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-2 text-sm font-semibold text-slate-950">Action Taken</button>
+                <button data-action="forward" data-id="${item.id}" class="rounded-lg bg-purple-600 hover:bg-purple-500 px-3 py-2 text-sm font-semibold">Escalate</button>
+                <button data-action="resolve" data-id="${item.id}" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-sm font-semibold">Resolve</button>
+              </div>
+              <div class="grid grid-cols-2 gap-2 mt-2">
+                <a href="${item.report_view_url}" target="_blank" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-center text-sm font-semibold">View PDF</a>
+                <a href="${item.report_download_url}" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-center text-sm font-semibold">Download PDF</a>
+              </div>
+            </div>
+          </div>
+        `;
+        incidentList.appendChild(node);
+      });
+    }
+
+    async function updateStatus(id, action) {
+      const response = await fetch(`/api/alerts/${id}/${action}`, { method: 'POST' });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        alert(data.error || 'Unable to update incident status.');
+      }
+    }
+
+    incidentList.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      updateStatus(button.dataset.id, button.dataset.action);
+    });
+
+    renderAlerts(initialAlerts);
+    renderEvents(initialEvents);
+
+    const source = new EventSource('/api/alerts/stream');
+    source.addEventListener('alerts', (event) => {
+      const payload = JSON.parse(event.data);
+      const alerts = payload.alerts || [];
+      streamStatus.textContent = `Live stream connected at ${payload.generated_at}`;
+      renderAlerts(alerts);
+      renderEvents(alerts);
+    });
+    source.addEventListener('error', () => {
+      streamStatus.textContent = 'Live stream reconnecting...';
+    });
+  </script>
 </body>
 </html>

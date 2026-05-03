@@ -1,0 +1,174 @@
+﻿
+> my-project@0.1.0 build
+> next build
+
+Γû▓ Next.js 16.1.6 (Turbopack)
+
+  Creating an optimized production build ...
+node.exe : 
+At line:1 char:1
++ & "C:\Program 
+Files\nodejs/node.exe" 
+"C:\Program 
+Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo        
+      : NotSpecified: (:  
+  String) [], RemoteExc   
+ eption
+    + FullyQualifiedError 
+   Id : NativeCommandErr  
+  or
+ 
+> Build error occurred
+Error: Turbopack build 
+failed with 3 errors:
+./app/history/page.tsx:67:
+93
+Parsing ecmascript source 
+code failed
+[0m [90m 65 |[39m 
+[32m[39m
+ [90m 66 |[39m [32m    
+    {filtered.map((item:an
+y,i:number)=>([39m
+[31m[1m>[22m[39m[90m 
+67 |[39m [32m          
+<div key={i} style={{backg
+round:"#111318",border:"1p
+x solid #1e2433",borderLef
+t:`[39m[35m4[39mpx 
+solid ${threatColor(item[
+33m.[39mconfidence[33m||
+[39mitem[33m.[39mdetect
+ion_count[33m||[39m[35m
+0[39m)}[32m`,borderRadiu
+s:"12px",padding:"1.5rem",
+marginBottom:"1rem"}}>[39
+m
+ [90m    |[39m          
+                          
+                          
+                          
+     [31m[1m^[22m[39m
+ [90m 68 |[39m [32m    
+        <div style={{displ
+ay:"flex",justifyContent:"
+space-between",alignItems:
+"flex-start",marginBottom:
+"0.75rem"}}>[39m
+ [90m 69 |[39m [32m    
+          <div>[39m
+ [90m 70 |[39m [32m    
+            <div style={{f
+ontWeight:"700",fontSize:"
+1rem",marginBottom:"0.25re
+m"}}>[39m[0m
+
+Identifier cannot follow 
+number
+
+
+./app/live-camera/page.tsx
+:24:22
+Parsing ecmascript source 
+code failed
+[0m [90m 22 |[39m
+ [90m 23 |[39m          
+ {streaming [33m?[39m (
+[31m[1m>[22m[39m[90m 
+24 |[39m             
+[33m<[39m[33mimg[39m s
+rc[33m=[39m[32m`http://
+${window.location.hostname
+}:5000/video_feed" 
+alt="Live feed"[39m
+ [90m    |[39m          
+            [31m[1m^[22
+m[39m[31m[1m^[22m[39m
+[31m[1m^[22m[39m[31m
+[1m^[22m[39m[31m[1m^[
+22m[39m[31m[1m^[22m[3
+9m[31m[1m^[22m[39m[31
+m[1m^[22m[39m[31m[1m^
+[22m[39m[31m[1m^[22m
+[39m
+ [90m 25 |[39m [32m    
+          style={{width:"1
+00%",maxHeight:"500px",obj
+ectFit:"contain",borderRad
+ius:"8px",background:"#000
+"}}/>[39m
+ [90m 26 |[39m [32m    
+      ) : ([39m
+ [90m 27 |[39m [32m    
+        <div style={{heigh
+t:"400px",background:"#0a0
+a0f",border:"1px solid #1e
+2433",borderRadius:"8px",d
+isplay:"flex",flexDirectio
+n:"column",alignItems:"cen
+ter",justifyContent:"cente
+r",color:"#94a3b8"}}>[39m
+[0m
+
+Expected '</', got 
+'template head'
+
+
+./app/video-detection/page
+.tsx:21:28
+Parsing ecmascript source 
+code failed
+[0m [90m 19 |[39m      
+ [36mlet[39m res 
+[33m=[39m 
+[36mawait[39m fetch([32
+m`http://${window.location
+.hostname}:5000/predict_im
+g",{method:"POST",credenti
+als:"include",body:fd})[3
+9m
+ [90m 20 |[39m [32m    
+  if(!res.ok){[39m
+[31m[1m>[22m[39m[90m 
+21 |[39m [32m        
+res = await fetch(`[39mht
+tp[33m:[39m[90m//${wind
+ow.location.hostname}:5000
+/image",{method:"POST",cre
+dentials:"include",body:fd
+})[39m
+ [90m    |[39m          
+                  [31m[1
+m^[22m[39m[31m[1m^[22
+m[39m[31m[1m^[22m[39m
+[31m[1m^[22m[39m
+ [90m 22 |[39m       }
+ [90m 23 |[39m       [3
+6mif[39m([33m![39mres[
+33m.[39mok){setError([32
+m`Upload failed (${res.sta
+tus})`[39m)[33m;[39mset
+Loading([36mfalse[39m)[
+33m;[39m[36mreturn[39m}
+ [90m 24 |[39m       
+[36mconst[39m ct 
+[33m=[39m res[33m.[39m
+headers[33m.[39m[36mget
+[39m([32m"content-type"
+[39m)[33m||[39m[32m""[
+39m[0m
+
+Expected ',', got 'ident'
+
+
+    at <unknown> (./app/hi
+story/page.tsx:67:93)
+    at <unknown> (./app/li
+ve-camera/page.tsx:24:22)
+    at <unknown> (./app/vi
+deo-detection/page.tsx:21:
+28)

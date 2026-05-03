@@ -1,0 +1,17 @@
+# SentinelAI Weapon Detection Dataset
+# Fine-tuning existing Knife+Handgun model
+# Adding Rifle/Bazooka detection
+
+path: C:\Users\ASUS\Downloads\Dataset Weapon Detection\Dataset Weapon Detection\finetune\dataset\weapon_detection
+train: train/images
+val: val/images
+
+# 3 classes total
+nc: 3
+
+# Must match existing model classes exactly
+# Adding class 2 for new weapon types
+names:
+  0: Knife
+  1: Handgun
+  2: Rifle

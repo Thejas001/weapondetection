@@ -12,6 +12,15 @@
       <h1 class="text-2xl font-bold">Live Webcam Detection</h1>
       <p class="text-sm text-gray-400 mt-1">Real-time stream with YOLOv8 weapon detection.</p>
 
+      {% if detection_error %}
+      <div class="mt-6 bg-red-950 border border-red-800 rounded-lg p-4">
+        <div class="text-sm font-semibold text-red-200">{{ detection_error }}</div>
+        {% if detection_details %}
+        <div class="text-xs text-red-300 mt-2 break-words">{{ detection_details }}</div>
+        {% endif %}
+      </div>
+      {% else %}
+
       <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-3">
         <img src="{{ url_for('video_feed') }}" alt="Webcam Feed" class="w-full rounded">
       </div>
@@ -19,6 +28,7 @@
       <form action="/stop" method="POST" class="mt-4">
         <button class="px-4 py-2 rounded bg-red-600 hover:bg-red-500 text-sm font-semibold" type="submit">Stop</button>
       </form>
+      {% endif %}
 
       {% if report_details %}
       <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-4">

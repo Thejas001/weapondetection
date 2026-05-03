@@ -21,13 +21,14 @@ First, initialize the Python backend by installing dependencies.
 1. Open a terminal in the root project folder (`Weapon Detection`).
 2. Create and activate a Python virtual environment:
    ```cmd
-   python -m venv venv
-   venv\Scripts\activate
+   python -m venv .venv
+   .venv\Scripts\activate
    ```
-3. Install the required Python libraries. Common packages required in `app.py` include:
+3. Install the required Python libraries:
    ```cmd
-   pip install flask flask-cors opencv-python ultralytics reportlab
+   pip install -r requirements.txt
    ```
+4. If you copied this project from another machine, recreate the virtual environment on your current machine. Existing `venv` folders may still point to an old Python install and can fail with missing-module errors.
 
 ### 2. Frontend Setup (Next.js)
 The system uses three distinct Next.js dashboards. You must install the Node dependencies for each one.
@@ -44,6 +45,19 @@ The system uses three distinct Next.js dashboards. You must install the Node dep
    npm install
    ```
 
+### 3. One-Step Dependency Install
+If you want one file that installs everything, use:
+
+```cmd
+.\install_dependencies.bat
+```
+
+This installs:
+- Python packages from [requirements.txt](/d:/Dataset%20Weapon%20Detection/Dataset%20Weapon%20Detection/requirements.txt)
+- Admin frontend packages
+- Police frontend packages
+- User frontend packages
+
 ---
 
 ## How to Run the Application
@@ -51,7 +65,8 @@ The system uses three distinct Next.js dashboards. You must install the Node dep
 ### Method 1: The One-Click Startup Script (Recommended)
 You can launch the entire system securely using the provided batch script. It starts the backend API and all three frontend servers concurrently.
 
-1. Ensure your Python virtual environment is set up in a `venv/` folder as described above.
+1. Ensure your Python virtual environment is set up as described above.
+   `start.bat` now prefers `.venv\Scripts\python.exe`, then `venv\Scripts\python.exe`, then falls back to system `python`.
 2. In the root project folder (`Weapon Detection`), simply double-click **`start.bat`** (or execute it via terminal: `.\start.bat`).
 3. The script will automatically:
    - Start the Flask API on `localhost:5000`
@@ -66,7 +81,7 @@ If you prefer running the servers in separate terminals for logs and debugging:
 **Terminal 1 (Flask Backend):**
 ```cmd
 cd "Weapon Detection"
-venv\Scripts\activate
+.venv\Scripts\activate
 python app.py --port 5000
 ```
 
@@ -87,6 +102,8 @@ npm run dev
 cd "Weapon Detection\ui mockup+dummydata\user"
 npm run dev
 ```
+
+The frontend `dev` script uses webpack instead of Turbopack because Turbopack can crash on some Windows setups with `Access is denied. (os error 5)`. If you want to retry Turbopack later, use `npm run dev:turbo` inside a frontend app.
 
 ## Usage
 Once all servers are running, navigate to any of the modules via your browser:

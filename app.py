@@ -25,6 +25,7 @@ import shutil
 import time
 import glob
 import uuid
+import threading
 try:
     from ultralytics import YOLO
     YOLO_IMPORT_ERROR = None
@@ -62,6 +63,14 @@ VIDEO_CHUNK_SECONDS = 15
 ALERT_COALESCE_SECONDS = 30
 ALERT_ESCALATION_SECONDS = 30
 MAX_EVIDENCE_FRAMES = 4
+VIDEO_CLASS_CONFIDENCE_FLOORS = {
+    'knife': 45.0,
+    'handgun': 72.0
+}
+VIDEO_CONSENSUS_WINDOW = 5
+VIDEO_MIN_STREAK = 3
+VIDEO_JOBS = {}
+VIDEO_JOB_LOCK = threading.Lock()
 
 from datetime import timedelta
 app = Flask(__name__)
@@ -326,11 +335,308 @@ def extract_detection_details(result):
         class_id = int(box.cls.item())
         confidence = float(box.conf.item())
         class_name = names[class_id] if isinstance(names, dict) and class_id in names else str(class_id)
+        xyxy = box.xyxy[0].tolist() if getattr(box, 'xyxy', None) is not None else [0, 0, 0, 0]
         detections.append({
+            'class_id': class_id,
             'class_name': class_name,
-            'confidence': round(confidence * 100, 2)
+            'confidence': round(confidence * 100, 2),
+            'bbox': [int(value) for value in xyxy]
         })
     return detections
+
+
+def filter_video_detections(frame_detections, recent_frames):
+    filtered = []
+    current_classes = []
+
+    for detection in frame_detections:
+        class_name = str(detection.get('class_name', '')).strip()
+        confidence = float(detection.get('confidence') or 0)
+        min_confidence = VIDEO_CLASS_CONFIDENCE_FLOORS.get(class_name.lower(), 60.0)
+        if confidence >= min_confidence:
+            filtered.append(detection)
+            current_classes.append(class_name.lower())
+
+    recent_frames.append(current_classes)
+    if len(recent_frames) > VIDEO_CONSENSUS_WINDOW:
+        recent_frames.pop(0)
+
+    class_presence = {}
+    for classes in recent_frames:
+        for class_name in set(classes):
+            class_presence[class_name] = class_presence.get(class_name, 0) + 1
+
+    stable_classes = {
+        class_name
+        for class_name, count in class_presence.items()
+        if count >= VIDEO_MIN_STREAK
+    }
+
+    if not stable_classes:
+        return []
+
+    return [
+        detection for detection in filtered
+        if str(detection.get('class_name', '')).lower() in stable_classes
+    ]
+
+
+def annotate_frame_with_detections(frame, detections):
+    annotated = frame.copy()
+    colors = {
+        'knife': (0, 200, 255),
+        'handgun': (0, 80, 255)
+    }
+
+    for detection in detections:
+        x1, y1, x2, y2 = detection.get('bbox', [0, 0, 0, 0])
+        class_name = str(detection.get('class_name', 'Unknown'))
+        confidence = float(detection.get('confidence') or 0)
+        color = colors.get(class_name.lower(), (0, 255, 0))
+        label = f"{class_name} {confidence:.1f}%"
+
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+        text_y = y1 - 10 if y1 > 20 else y1 + 20
+        cv2.putText(
+            annotated,
+            label,
+            (x1, text_y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            color,
+            2,
+            cv2.LINE_AA
+        )
+
+    return annotated
+
+
+def build_video_report_details(filename, username, role, frame_count, frames_with_detections,
+                               chunk_summaries, detections_summary, total_detections,
+                               report_filename, report_time, history_id, preview_video_url,
+                               preview_stream_url):
+    return {
+        'username': username,
+        'role': role,
+        'source_filename': filename,
+        'status': 'DETECTED' if total_detections > 0 else 'NO WEAPON DETECTED',
+        'detection_count': total_detections,
+        'detections': detections_summary,
+        'frames_processed': frame_count,
+        'frames_with_detections': frames_with_detections,
+        'chunk_size_seconds': VIDEO_CHUNK_SECONDS,
+        'chunk_summaries': chunk_summaries,
+        'report_filename': report_filename,
+        'created_at': report_time.strftime('%Y-%m-%d %H:%M:%S'),
+        'history_id': history_id,
+        'preview_video_url': preview_video_url,
+        'preview_stream_url': preview_stream_url
+    }
+
+
+def update_video_job(job_id, **updates):
+    with VIDEO_JOB_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+        if not job:
+            return
+        job.update(updates)
+        job['updated_at'] = time.time()
+
+
+def process_video_detection_file(job_id, filepath, output_path, filename, username, role, user_id):
+    try:
+        detection_model = get_detection_model()
+        cap = cv2.VideoCapture(filepath)
+        if not cap.isOpened():
+            raise RuntimeError(
+                "The uploaded video could not be opened. Please try another MP4 file."
+            )
+
+        frame_count = 0
+        frames_with_detections = 0
+        class_counts = {}
+        class_max_conf = {}
+        chunk_summaries = []
+        current_chunk_index = 0
+        chunk_started_at_seconds = 0.0
+        chunk_class_counts = {}
+        chunk_class_max_conf = {}
+        recent_video_detection_frames = []
+
+        frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
+        frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = fps if fps and fps > 0 else 25.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(output_path, fourcc, fps, (frame_width, frame_height))
+        if not out.isOpened():
+            raise RuntimeError("The processed video output file could not be created.")
+
+        update_video_job(job_id, status='processing', total_frames=total_frames, fps=fps)
+
+        try:
+            while cap.isOpened():
+                ret, frame = cap.read()
+                if not ret:
+                    break
+
+                frame_count += 1
+                results = detection_model(frame, conf=0.55, iou=0.5, verbose=False)
+                frame_detections = extract_detection_details(results[0])
+                stable_frame_detections = filter_video_detections(
+                    frame_detections,
+                    recent_video_detection_frames
+                )
+                current_seconds = frame_count / fps
+                next_chunk_index = int(current_seconds // VIDEO_CHUNK_SECONDS)
+                if next_chunk_index != current_chunk_index:
+                    chunk_summaries.append({
+                        'chunk_index': current_chunk_index + 1,
+                        'started_second': round(chunk_started_at_seconds, 2),
+                        'ended_second': round(current_seconds, 2),
+                        'detections': [
+                            {
+                                'class_name': class_name,
+                                'count': count,
+                                'max_confidence': round(chunk_class_max_conf.get(class_name, 0), 2)
+                            }
+                            for class_name, count in chunk_class_counts.items()
+                        ]
+                    })
+                    current_chunk_index = next_chunk_index
+                    chunk_started_at_seconds = current_seconds
+                    chunk_class_counts = {}
+                    chunk_class_max_conf = {}
+                if stable_frame_detections:
+                    frames_with_detections += 1
+                for detection in stable_frame_detections:
+                    class_name = detection['class_name']
+                    confidence = detection['confidence']
+                    class_counts[class_name] = class_counts.get(class_name, 0) + 1
+                    current_max = class_max_conf.get(class_name, 0)
+                    if confidence > current_max:
+                        class_max_conf[class_name] = confidence
+                    chunk_class_counts[class_name] = chunk_class_counts.get(class_name, 0) + 1
+                    if confidence > chunk_class_max_conf.get(class_name, 0):
+                        chunk_class_max_conf[class_name] = confidence
+                    save_detection(
+                        weapon_type=class_name,
+                        confidence=confidence,
+                        image_path=filename,
+                        output_path=output_path,
+                        source="video",
+                        location="Video Upload",
+                        frame=frame,
+                        camera_id=filename,
+                        detected_at=iso_now(),
+                        chunk_started_at=f"{int(chunk_started_at_seconds)}s",
+                        chunk_ended_at=f"{int(current_seconds)}s",
+                        user_id=user_id,
+                        username=username
+                    )
+
+                annotated_frame = annotate_frame_with_detections(frame, stable_frame_detections)
+                out.write(annotated_frame)
+
+                encoded, jpeg = cv2.imencode('.jpg', annotated_frame)
+                if encoded:
+                    update_video_job(
+                        job_id,
+                        latest_frame=jpeg.tobytes(),
+                        frames_processed=frame_count,
+                        frames_with_detections=frames_with_detections,
+                        progress=(frame_count / total_frames) if total_frames else 0
+                    )
+        finally:
+            cap.release()
+            out.release()
+            cv2.destroyAllWindows()
+
+        chunk_summaries.append({
+            'chunk_index': current_chunk_index + 1,
+            'started_second': round(chunk_started_at_seconds, 2),
+            'ended_second': round(frame_count / fps if fps else 0, 2),
+            'detections': [
+                {
+                    'class_name': class_name,
+                    'count': count,
+                    'max_confidence': round(chunk_class_max_conf.get(class_name, 0), 2)
+                }
+                for class_name, count in chunk_class_counts.items()
+            ]
+        })
+
+        detections_summary = []
+        total_detections = 0
+        for class_name, count in class_counts.items():
+            total_detections += count
+            detections_summary.append({
+                'class_name': class_name,
+                'count': count,
+                'max_confidence': round(class_max_conf.get(class_name, 0), 2)
+            })
+
+        report_time = datetime.datetime.now()
+        report_filename, report_path = create_pdf_report(
+            'VIDEO',
+            username,
+            role,
+            filename,
+            detections_summary,
+            report_time,
+            extra_lines=[
+                f'Frames Processed: {frame_count}',
+                f'Frames With Detections: {frames_with_detections}',
+                f'Chunk Size: {VIDEO_CHUNK_SECONDS} seconds',
+                f'Chunks Processed: {len(chunk_summaries)}'
+            ]
+        )
+        history_id = save_detection_history(
+            username,
+            role,
+            'VIDEO',
+            filename,
+            detections_summary,
+            report_filename,
+            report_path,
+            report_time
+        )
+
+        report_details = build_video_report_details(
+            filename=filename,
+            username=username,
+            role=role,
+            frame_count=frame_count,
+            frames_with_detections=frames_with_detections,
+            chunk_summaries=chunk_summaries,
+            detections_summary=detections_summary,
+            total_detections=total_detections,
+            report_filename=report_filename,
+            report_time=report_time,
+            history_id=history_id,
+            preview_video_url=f"/processed_video/{job_id}?t={int(time.time())}",
+            preview_stream_url=f"/video_job_stream/{job_id}?t={int(time.time())}"
+        )
+
+        update_video_job(
+            job_id,
+            status='completed',
+            frames_processed=frame_count,
+            frames_with_detections=frames_with_detections,
+            progress=1,
+            report_details=report_details
+        )
+    except Exception as exc:
+        print(f"[ERROR] Video detection failed: {exc}")
+        update_video_job(job_id, status='failed', error=get_detection_runtime_error() or str(exc))
+    finally:
+        if os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
 
 
 def create_pdf_report(source_type, username, role, source_filename, detections, report_time, extra_lines=None):
@@ -637,9 +943,7 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
     username = username or session.get('username') or session.get('user_username') or 'guest'
     confidence_value = round(float(confidence or 0), 2)
     source_name = str(source or 'image').strip().lower()
-    assigned_authority = metadata['authority_username']
-    if source_name in ['webcam', 'live', 'livecam']:
-        assigned_authority = 'police'
+    assigned_authority = 'admin'
 
     conn = get_db()
     conn.row_factory = sqlite3.Row
@@ -720,7 +1024,6 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                 UPDATE incidents
                 SET confidence = ?,
                     max_confidence = CASE WHEN COALESCE(max_confidence, 0) > ? THEN max_confidence ELSE ? END,
-                    assigned_authority = CASE WHEN ? IN ('webcam', 'live', 'livecam') THEN 'police' ELSE assigned_authority END,
                     last_detected_at = ?,
                     detection_count = COALESCE(detection_count, 0) + 1,
                     timeline_json = ?,
@@ -733,7 +1036,6 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                     confidence_value,
                     confidence_value,
                     confidence_value,
-                    source_name,
                     detected_at,
                     updated_timeline,
                     chunk_started_at,
@@ -787,6 +1089,7 @@ def record_incident_alert(weapon_type, confidence, source='image', location='Upl
                 END,
                 assigned_authority = CASE
                     WHEN LOWER(COALESCE(status, 'unresolved')) IN ('resolved', 'closed') THEN assigned_authority
+                    WHEN LOWER(COALESCE(assigned_authority, 'admin')) = 'admin' THEN assigned_authority
                     WHEN strftime('%s', ?) - strftime('%s', first_detected_at) >= ? THEN 'police-supervisor'
                     ELSE assigned_authority
                 END
@@ -1594,6 +1897,13 @@ def build_police_dashboard_data():
     return len(alerts), critical_alerts, alerts, events
 
 
+def build_admin_dashboard_data():
+    alerts = fetch_incident_feed('admin', alerts_only=True, limit=50)
+    events = fetch_incident_feed('admin', alerts_only=False, limit=50)
+    critical_alerts = sum(1 for item in alerts if float(item.get('confidence', 0)) >= 90)
+    return len(alerts), critical_alerts, alerts, events
+
+
 def police_access_guard():
     role = sync_user_session()
     if not session.get('is_user_logged_in'):
@@ -1876,18 +2186,67 @@ def user_dashboard():
     if current_role and current_role != 'USER':
         return redirect(url_for('index', tab='login'))
 
+    username = session.get('user_username', 'user')
+    conn = get_db()
+    history_rows = conn.execute(
+        '''
+        SELECT id, source_type, source_filename, detected, detection_count, detection_summary, created_at
+        FROM DetectionHistory
+        WHERE username = ?
+        ORDER BY id DESC
+        ''',
+        (username,)
+    ).fetchall()
+    conn.close()
+
+    total_scans = len(history_rows)
+    total_alerts = sum(1 for row in history_rows if bool(row['detected']))
+    image_scans = sum(1 for row in history_rows if (row['source_type'] or '').upper() == 'IMAGE')
+    video_scans = sum(1 for row in history_rows if (row['source_type'] or '').upper() == 'VIDEO')
+    live_scans = sum(1 for row in history_rows if (row['source_type'] or '').upper() == 'WEBCAM')
+
+    events = []
+    alerts = []
+    for row in history_rows[:12]:
+        try:
+            parsed_summary = json.loads(row['detection_summary']) if row['detection_summary'] else []
+        except json.JSONDecodeError:
+            parsed_summary = []
+
+        if parsed_summary:
+            top_item = parsed_summary[0]
+            weapon_label = top_item.get('class_name', 'Weapon')
+            confidence_pct = top_item.get('max_confidence', top_item.get('confidence', 0))
+        else:
+            weapon_label = 'No Weapon'
+            confidence_pct = 0
+
+        dashboard_item = {
+            'id': row['id'],
+            'weapon_label': weapon_label,
+            'source': row['source_type'] or 'UNKNOWN',
+            'timestamp': row['created_at'],
+            'kind': row['source_filename'] or '-',
+            'confidence_pct': confidence_pct,
+            'detected': bool(row['detected']),
+            'detection_count': int(row['detection_count'] or 0)
+        }
+        events.append(dashboard_item)
+        if dashboard_item['detected']:
+            alerts.append(dashboard_item)
+
     return render_template(
         'user/dash.html',
-        username=session.get('user_username', 'user'),
+        username=username,
         role=current_role or 'USER',
         active_page='dashboard',
-        total_scans=0,
-        total_alerts=0,
-        image_scans=0,
-        video_scans=0,
-        live_scans=0,
-        events=[],
-        alerts=[]
+        total_scans=total_scans,
+        total_alerts=total_alerts,
+        image_scans=image_scans,
+        video_scans=video_scans,
+        live_scans=live_scans,
+        events=events[:6],
+        alerts=alerts[:6]
     )
 
 
@@ -2046,11 +2405,16 @@ def admin_dash():
         'SELECT id, username, role, created_at FROM AppUser WHERE is_approved = 0 ORDER BY id DESC'
     ).fetchall()
     conn.close()
+    total_alerts, critical_alerts, alerts, events = build_admin_dashboard_data()
 
     return render_template(
         'admin/admin-dash.html',
         admin_username=session.get('admin_username', 'admin'),
-        pending_users=pending_users
+        pending_users=pending_users,
+        total_alerts=total_alerts,
+        critical_alerts=critical_alerts,
+        alerts=alerts,
+        events=events
     )
 
 
@@ -2371,6 +2735,117 @@ def video():
         detection_details=runtime_error
     )
 
+
+@app.route('/processed_video')
+def processed_video():
+    output_path = os.path.join(os.path.dirname(__file__), 'output.mp4')
+    if not os.path.exists(output_path):
+        return ('Processed video not found.', 404)
+    return send_file(output_path, mimetype='video/mp4', conditional=False)
+
+
+@app.route('/processed_video/<job_id>')
+def processed_video_job(job_id):
+    with VIDEO_JOB_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job or not os.path.exists(job.get('output_path', '')):
+        return ('Processed video not found.', 404)
+    return send_file(job['output_path'], mimetype='video/mp4', conditional=False)
+
+
+def generate_processed_video_preview():
+    output_path = os.path.join(os.path.dirname(__file__), 'output.mp4')
+    if not os.path.exists(output_path):
+        return
+
+    cap = cv2.VideoCapture(output_path)
+    try:
+        if not cap.isOpened():
+            return
+
+        while True:
+            success, frame = cap.read()
+            if not success:
+                break
+
+            encoded, jpeg = cv2.imencode('.jpg', frame)
+            if not encoded:
+                continue
+
+            yield (
+                b'--frame\r\n'
+                b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n\r\n'
+            )
+            time.sleep(0.04)
+    finally:
+        cap.release()
+
+
+@app.route('/processed_video_preview')
+def processed_video_preview():
+    output_path = os.path.join(os.path.dirname(__file__), 'output.mp4')
+    if not os.path.exists(output_path):
+        return ('Processed video preview not found.', 404)
+    return Response(
+        generate_processed_video_preview(),
+        mimetype='multipart/x-mixed-replace; boundary=frame'
+    )
+
+
+def generate_video_job_stream(job_id):
+    last_frame = None
+    while True:
+        with VIDEO_JOB_LOCK:
+            job = VIDEO_JOBS.get(job_id)
+            if not job:
+                break
+            frame_bytes = job.get('latest_frame')
+            status = job.get('status')
+
+        if frame_bytes and frame_bytes != last_frame:
+            last_frame = frame_bytes
+            yield (
+                b'--frame\r\n'
+                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n\r\n'
+            )
+
+        if status in {'completed', 'failed'}:
+            break
+        time.sleep(0.08)
+
+
+@app.route('/video_job_stream/<job_id>')
+def video_job_stream(job_id):
+    with VIDEO_JOB_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return ('Video job not found.', 404)
+    return Response(
+        generate_video_job_stream(job_id),
+        mimetype='multipart/x-mixed-replace; boundary=frame'
+    )
+
+
+@app.route('/video_job_status/<job_id>')
+def video_job_status(job_id):
+    with VIDEO_JOB_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return jsonify({'success': False, 'error': 'Video job not found.'}), 404
+
+    payload = {
+        'success': True,
+        'job_id': job_id,
+        'status': job.get('status'),
+        'progress': job.get('progress', 0),
+        'frames_processed': job.get('frames_processed', 0),
+        'frames_with_detections': job.get('frames_with_detections', 0),
+        'error': job.get('error')
+    }
+    if job.get('report_details'):
+        payload['report_details'] = job['report_details']
+    return jsonify(payload)
+
     
 # @app.route("/predict_img", methods=["GET", "POST"])
 # def predict_img():
@@ -2484,6 +2959,61 @@ def predict_img():
         print("upload folder is ", filepath)
         f.save(filepath)
 
+        username = session.get('user_username', 'guest')
+        role = session.get('user_role', 'UNKNOWN')
+        user_id = session.get('user_id')
+        if not user_id and username != 'guest':
+            try:
+                _c = get_db()
+                _u = _c.execute(
+                    'SELECT id FROM users'
+                    ' WHERE LOWER(username)=?',
+                    (username.lower(),)
+                ).fetchone()
+                if _u:
+                    user_id = _u[0]
+                    session['user_id'] = user_id
+                _c.close()
+            except Exception:
+                pass
+        user_id = int(user_id or 0)
+
+        if wants_json_response():
+            job_id = uuid.uuid4().hex
+            output_path = os.path.join(uploads_dir, f'processed_{job_id}.mp4')
+            with VIDEO_JOB_LOCK:
+                VIDEO_JOBS[job_id] = {
+                    'status': 'queued',
+                    'filename': filename,
+                    'filepath': filepath,
+                    'output_path': output_path,
+                    'latest_frame': None,
+                    'frames_processed': 0,
+                    'frames_with_detections': 0,
+                    'progress': 0,
+                    'error': None,
+                    'report_details': None,
+                    'created_at': time.time(),
+                    'updated_at': time.time()
+                }
+
+            worker = threading.Thread(
+                target=process_video_detection_file,
+                args=(job_id, filepath, output_path, filename, username, role, user_id),
+                daemon=True
+            )
+            worker.start()
+            update_video_job(job_id, status='processing')
+
+            return jsonify({
+                'success': True,
+                'job_id': job_id,
+                'status': 'processing',
+                'stream_url': f'/video_job_stream/{job_id}',
+                'status_url': f'/video_job_status/{job_id}',
+                'video_url': f'/processed_video/{job_id}'
+            })
+
         cap = cv2.VideoCapture(filepath)
         if not cap.isOpened():
             raise RuntimeError(
@@ -2500,6 +3030,7 @@ def predict_img():
         chunk_started_at_seconds = 0.0
         chunk_class_counts = {}
         chunk_class_max_conf = {}
+        recent_video_detection_frames = []
 
         frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
         frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
@@ -2520,6 +3051,10 @@ def predict_img():
                 frame_count += 1
                 results = detection_model(frame, conf=0.55, iou=0.5, verbose=False)
                 frame_detections = extract_detection_details(results[0])
+                stable_frame_detections = filter_video_detections(
+                    frame_detections,
+                    recent_video_detection_frames
+                )
                 current_seconds = frame_count / fps
                 next_chunk_index = int(current_seconds // VIDEO_CHUNK_SECONDS)
                 if next_chunk_index != current_chunk_index:
@@ -2540,9 +3075,9 @@ def predict_img():
                     chunk_started_at_seconds = current_seconds
                     chunk_class_counts = {}
                     chunk_class_max_conf = {}
-                if frame_detections:
+                if stable_frame_detections:
                     frames_with_detections += 1
-                for detection in frame_detections:
+                for detection in stable_frame_detections:
                     class_name = detection['class_name']
                     confidence = detection['confidence']
                     class_counts[class_name] = class_counts.get(class_name, 0) + 1
@@ -2566,7 +3101,7 @@ def predict_img():
                         chunk_ended_at=f"{int(current_seconds)}s"
                     )
 
-                out.write(results[0].plot())
+                out.write(annotate_frame_with_detections(frame, stable_frame_detections))
         finally:
             cap.release()
             out.release()
@@ -2596,21 +3131,6 @@ def predict_img():
                 'max_confidence': round(class_max_conf.get(class_name, 0), 2)
             })
 
-        username = session.get('user_username', 'guest')
-        role = session.get('user_role', 'UNKNOWN')
-        if not session.get('user_id') and username != 'guest':
-            try:
-                _c = get_db()
-                _u = _c.execute(
-                    'SELECT id FROM users'
-                    ' WHERE LOWER(username)=?',
-                    (username.lower(),)
-                ).fetchone()
-                if _u:
-                    session['user_id'] = _u[0]
-                _c.close()
-            except Exception:
-                pass
         report_time = datetime.datetime.now()
         report_filename, report_path = create_pdf_report(
             'VIDEO',
@@ -2650,7 +3170,9 @@ def predict_img():
             'chunk_summaries': chunk_summaries,
             'report_filename': report_filename,
             'created_at': report_time.strftime('%Y-%m-%d %H:%M:%S'),
-            'history_id': history_id
+            'history_id': history_id,
+            'preview_video_url': url_for('processed_video', t=int(time.time())),
+            'preview_stream_url': url_for('processed_video_preview', t=int(time.time()))
         }
 
         return render_template('video.html', report_details=report_details)
@@ -3030,6 +3552,39 @@ def get_session_user_id():
     return session.get('user_id')
 
 
+def get_actor_role():
+    if session.get('is_admin_logged_in'):
+        return 'admin'
+    return get_session_role()
+
+
+def get_actor_name():
+    return (
+        session.get('admin_username') or
+        session.get('username') or
+        session.get('user_username') or
+        'system'
+    )
+
+
+def get_incident_for_actor(conn, incident_id, actor_role):
+    row = conn.execute('SELECT * FROM incidents WHERE id = ?', (incident_id,)).fetchone()
+    if row is None:
+        return None
+
+    assigned_authority = str(row['assigned_authority'] or '').lower()
+    actor_role = (actor_role or 'user').lower()
+
+    if actor_role == 'admin':
+        return row if assigned_authority == 'admin' else None
+    if actor_role == 'police':
+        police_username = (session.get('username') or session.get('user_username') or 'police').lower()
+        if assigned_authority in {police_username, 'police', 'police-supervisor'}:
+            return row
+        return None
+    return None
+
+
 def serialize_incident_row(row, evidence_rows=None):
     evidence_items = []
     if evidence_rows:
@@ -3089,12 +3644,16 @@ def fetch_incident_feed(role, user_id=None, alerts_only=False, limit=100):
     params = []
     conditions = ["1=1"]
 
+    role = (role or 'user').lower()
+
     if role == 'user':
         if not user_id:
             conn.close()
             return []
         conditions.append('user_id = ?')
         params.append(user_id)
+    elif role == 'admin':
+        conditions.append("LOWER(COALESCE(assigned_authority, 'admin')) = 'admin'")
     elif role == 'police':
         police_username = (session.get('username') or session.get('user_username') or 'police').lower()
         police_zone = (
@@ -3104,8 +3663,8 @@ def fetch_incident_feed(role, user_id=None, alerts_only=False, limit=100):
         if isinstance(police_zone, sqlite3.Row):
             police_zone = police_zone['department']
         police_zone = str(police_zone or 'Central Zone')
-        conditions.append("(LOWER(assigned_authority) IN (?, 'police', 'police-supervisor') OR LOWER(zone_name) = LOWER(?))")
-        params.extend([police_username, police_zone])
+        conditions.append("LOWER(COALESCE(assigned_authority, '')) IN (?, 'police', 'police-supervisor')")
+        params.append(police_username)
 
     if alerts_only:
         conditions.append("LOWER(COALESCE(status, 'unresolved')) NOT IN ('resolved', 'closed')")
@@ -3373,14 +3932,15 @@ def api_alerts_stream():
 def update_incident_status(aid, status, response_status=None):
     conn = get_db()
     try:
-        incident = conn.execute('SELECT timeline_json FROM incidents WHERE id = ?', (aid,)).fetchone()
+        actor_role = get_actor_role()
+        incident = get_incident_for_actor(conn, aid, actor_role)
         if incident is None:
             return False
         timeline = append_timeline_event(
             incident['timeline_json'],
             status,
             f"Incident status updated to {status}",
-            actor=session.get('username') or session.get('user_username') or 'system'
+            actor=get_actor_name()
         )
         conn.execute(
             '''
@@ -3400,7 +3960,12 @@ def ack_alert(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
+        actor_role = get_actor_role()
+        if actor_role not in {'admin', 'police'}:
+            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
         updated = update_incident_status(aid, 'acknowledged', response_status='acknowledged')
+        if not updated:
+            return jsonify({'success': False, 'error': 'Incident not available for this role.'}), 404
         return jsonify({'success': updated, 'id': aid, 'status': 'acknowledged'})
     except Exception as e:
         print(f"Ack error: {e}")
@@ -3411,7 +3976,12 @@ def resolve_alert_route(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
+        actor_role = get_actor_role()
+        if actor_role not in {'admin', 'police'}:
+            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
         updated = update_incident_status(aid, 'resolved', response_status='resolved')
+        if not updated:
+            return jsonify({'success': False, 'error': 'Incident not available for this role.'}), 404
         return jsonify({'success': updated, 'id': aid, 'status': 'resolved'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -3421,7 +3991,12 @@ def action_taken_route(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
+        actor_role = get_actor_role()
+        if actor_role != 'police':
+            return jsonify({'success': False, 'error': 'Only police can mark action taken.'}), 403
         updated = update_incident_status(aid, 'action_taken', response_status='action_taken')
+        if not updated:
+            return jsonify({'success': False, 'error': 'Incident not available for this role.'}), 404
         return jsonify({'success': updated, 'id': aid, 'status': 'action_taken'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -3431,24 +4006,26 @@ def forward_alert_route(aid):
     if request.method == 'OPTIONS':
         return '', 200
     try:
+        actor_role = get_actor_role()
+        if actor_role != 'admin':
+            return jsonify({'success': False, 'error': 'Only admin can forward incidents to police.'}), 403
         conn = get_db()
-        incident = conn.execute('SELECT timeline_json FROM incidents WHERE id = ?', (aid,)).fetchone()
+        incident = get_incident_for_actor(conn, aid, actor_role)
         if incident is None:
             conn.close()
-            return jsonify({'success': False, 'error': 'Incident not found'}), 404
+            return jsonify({'success': False, 'error': 'Incident not found in admin queue'}), 404
         timeline = append_timeline_event(
             incident['timeline_json'],
             'forwarded',
-            'Incident escalated to higher authority',
-            actor=session.get('username') or session.get('user_username') or 'system'
+            'Admin reviewed the incident and forwarded it to police',
+            actor=get_actor_name()
         )
         conn.execute(
             '''
             UPDATE incidents
             SET status = 'forwarded',
-                response_status = 'forwarded',
-                assigned_authority = 'police-supervisor',
-                escalation_level = CASE WHEN COALESCE(escalation_level, 0) < 1 THEN 1 ELSE escalation_level END,
+                response_status = 'forwarded_to_police',
+                assigned_authority = 'police',
                 escalated_at = COALESCE(escalated_at, ?),
                 timeline_json = ?,
                 updated_at = ?
@@ -3458,7 +4035,7 @@ def forward_alert_route(aid):
         )
         conn.commit()
         conn.close()
-        return jsonify({'success': True, 'id': aid, 'status': 'forwarded', 'forwarded_to': 'police-supervisor'})
+        return jsonify({'success': True, 'id': aid, 'status': 'forwarded', 'forwarded_to': 'police'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

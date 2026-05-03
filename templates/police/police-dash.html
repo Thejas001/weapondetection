@@ -69,7 +69,7 @@
         <div>
           <h2 class="text-2xl md:text-3xl font-bold text-white">{{ 'Police Alerts' if active_page == 'alerts' else 'Police Dashboard' }}</h2>
           <p class="muted text-sm">
-            {{ 'Focused incident response view for active alerts and evidence review.' if active_page == 'alerts' else 'Zone-routed persistent incidents with live evidence, escalation, and report access.' }}
+            {{ 'Forwarded incidents from admin that now require police response and evidence review.' if active_page == 'alerts' else 'Incidents forwarded by admin with live evidence, response actions, and report access.' }}
           </p>
         </div>
         <div class="flex items-center gap-3">
@@ -105,7 +105,7 @@
         <div class="panel p-5">
           <div class="flex items-center justify-between mb-4">
             <h3 class="text-lg font-semibold text-white">{{ 'Active Alert Queue' if active_page == 'alerts' else 'Persistent Incident Queue' }}</h3>
-            <span class="text-xs muted">{{ 'Respond, escalate, or resolve incidents here' if active_page == 'alerts' else 'Push-updated until acknowledged' }}</span>
+            <span class="text-xs muted">{{ 'Acknowledge, act, or resolve incidents forwarded by admin' if active_page == 'alerts' else 'Push-updated after admin review' }}</span>
           </div>
           <div id="incident-list" class="space-y-4 max-h-[70vh] overflow-auto pr-1"></div>
         </div>
@@ -126,9 +126,9 @@
               <span class="text-xs muted">Automated flow</span>
             </div>
             <div class="space-y-3 text-sm text-slate-300">
-              <p>Zone routing sends incidents only to the mapped authority or shared zone handlers.</p>
+              <p>New detections stay with admin first and appear here only after admin forwards them.</p>
               <p>Evidence collection stores multiple frames, timestamps, camera metadata, threat score, and action timeline.</p>
-              <p>Escalation promotes an unattended incident to higher authority after {{ 30 }} seconds.</p>
+              <p>Police can acknowledge, act on, and resolve incidents once they are transferred from admin.</p>
             </div>
           </div>
         </div>
@@ -257,7 +257,6 @@
               <div class="grid grid-cols-2 gap-2 mt-4">
                 <button data-action="acknowledge" data-id="${item.id}" class="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold">Acknowledge</button>
                 <button data-action="action_taken" data-id="${item.id}" class="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-2 text-sm font-semibold text-slate-950">Action Taken</button>
-                <button data-action="forward" data-id="${item.id}" class="rounded-lg bg-purple-600 hover:bg-purple-500 px-3 py-2 text-sm font-semibold">Escalate</button>
                 <button data-action="resolve" data-id="${item.id}" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-sm font-semibold">Resolve</button>
               </div>
               <div class="grid grid-cols-2 gap-2 mt-2">

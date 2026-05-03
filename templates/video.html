@@ -12,24 +12,51 @@
       <h1 class="text-2xl font-bold">Video Detection</h1>
       <p class="text-sm text-gray-400 mt-1">Upload an MP4 video for YOLOv8 weapon detection.</p>
 
-      <form method="post" action="{{ url_for('predict_img') }}" enctype="multipart/form-data" onsubmit="return validateForm()" class="mt-6 space-y-4">
+      <form id="video-detection-form" method="post" action="{{ url_for('predict_img') }}" enctype="multipart/form-data" class="mt-6 space-y-4">
         <input type="file" name="file" id="inputfile"
                class="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200">
-        <button type="submit" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Upload</button>
+        <button id="upload-button" type="submit" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold">Upload</button>
       </form>
 
-      {% if detection_error %}
-      <div class="mt-6 bg-red-950 border border-red-800 rounded-lg p-4">
-        <div class="text-sm font-semibold text-red-200">{{ detection_error }}</div>
-        {% if detection_details %}
-        <div class="text-xs text-red-300 mt-2 break-words">{{ detection_details }}</div>
-        {% endif %}
+      <div id="processing-status" class="hidden mt-4 bg-blue-950 border border-blue-800 rounded-lg p-4">
+        <div class="text-sm font-semibold text-blue-200">Processing video detection...</div>
+        <div id="processing-status-text" class="text-xs text-blue-300 mt-2">Uploading video and starting live preview.</div>
       </div>
-      {% endif %}
 
-      {% if report_details %}
-      <div class="mt-6 bg-gray-950 border border-gray-800 rounded-lg p-4">
+      <div id="live-preview-card" class="hidden mt-6 bg-gray-950 border border-gray-800 rounded-lg p-4">
+        <p class="text-sm font-semibold mb-2">Live Detection Preview</p>
+        <img id="live-preview-image" src="" alt="Live detection preview" class="w-full rounded-lg bg-black" />
+      </div>
+
+      <div id="detection-error-card" class="{% if detection_error %}mt-6{% else %}hidden mt-6{% endif %} bg-red-950 border border-red-800 rounded-lg p-4">
+        <div class="text-sm font-semibold text-red-200">{{ detection_error }}</div>
+        <div id="detection-error-details" class="text-xs text-red-300 mt-2 break-words">{{ detection_details or '' }}</div>
+      </div>
+
+      <div id="report-container" class="{% if report_details %}mt-6{% else %}hidden mt-6{% endif %} bg-gray-950 border border-gray-800 rounded-lg p-4">
+        {% if report_details %}
         <h2 class="text-lg font-semibold mb-3">Video Detection Report</h2>
+
+        {% if report_details.preview_stream_url %}
+        <div class="mb-4 bg-gray-900 border border-gray-800 rounded-lg p-3">
+          <p class="text-sm font-semibold mb-2">Detection Preview</p>
+          <img
+            src="{{ report_details.preview_stream_url }}"
+            alt="Processed detection preview"
+            class="w-full rounded-lg bg-black"
+          />
+          {% if report_details.preview_video_url %}
+          <a
+            href="{{ report_details.preview_video_url }}"
+            target="_blank"
+            class="inline-block mt-3 px-4 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm font-semibold"
+          >
+            Open Processed Video File
+          </a>
+          {% endif %}
+        </div>
+        {% endif %}
+
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
           <div><span class="text-gray-400">User:</span> {{ report_details.username }}</div>
           <div><span class="text-gray-400">Role:</span> {{ report_details.role }}</div>
@@ -84,25 +111,204 @@
           Download PDF Report
         </a>
         {% endif %}
+        {% endif %}
       </div>
-      {% endif %}
     </div>
   </div>
 
   <script>
+    const form = document.getElementById('video-detection-form');
+    const inputFile = document.getElementById('inputfile');
+    const uploadButton = document.getElementById('upload-button');
+    const processingStatus = document.getElementById('processing-status');
+    const processingStatusText = document.getElementById('processing-status-text');
+    const livePreviewCard = document.getElementById('live-preview-card');
+    const livePreviewImage = document.getElementById('live-preview-image');
+    const errorCard = document.getElementById('detection-error-card');
+    const errorDetails = document.getElementById('detection-error-details');
+    const reportContainer = document.getElementById('report-container');
+    let currentStatusTimer = null;
+
     function validateForm() {
-      var inputFile = document.getElementById('inputfile');
       if (inputFile.files.length === 0) {
         alert('Please Upload The Video');
         return false;
       }
-      var allowedTypes = ['video/mp4'];
+      const allowedTypes = ['video/mp4'];
       if (allowedTypes.indexOf(inputFile.files[0].type) === -1) {
         alert('Please upload a valid .mp4 video file');
         return false;
       }
       return true;
     }
+
+    function setError(message, details = '') {
+      errorCard.classList.remove('hidden');
+      errorCard.querySelector('.text-sm').textContent = message;
+      errorDetails.textContent = details || '';
+    }
+
+    function clearError() {
+      errorCard.classList.add('hidden');
+      errorCard.querySelector('.text-sm').textContent = '';
+      errorDetails.textContent = '';
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderReport(details) {
+      const detections = (details.detections || []).map((item, index) => `
+        <li class="text-sm bg-gray-900 border border-gray-800 rounded px-3 py-2">
+          ${index + 1}. ${escapeHtml(item.class_name)} | Count: ${escapeHtml(item.count)} | Max Confidence: ${escapeHtml(item.max_confidence)}%
+        </li>
+      `).join('');
+
+      const chunks = (details.chunk_summaries || []).map((chunk) => {
+        const chunkItems = (chunk.detections || []).map((item) =>
+          `${escapeHtml(item.class_name)} x${escapeHtml(item.count)} (${escapeHtml(item.max_confidence)}%)`
+        ).join(', ');
+        return `
+          <div class="text-sm bg-gray-900 border border-gray-800 rounded px-3 py-2">
+            Chunk ${escapeHtml(chunk.chunk_index)} | ${escapeHtml(chunk.started_second)}s - ${escapeHtml(chunk.ended_second)}s
+            <div class="text-xs text-gray-400 mt-1">${chunkItems || 'No detections in this chunk.'}</div>
+          </div>
+        `;
+      }).join('');
+
+      const previewBlock = details.preview_stream_url ? `
+        <div class="mb-4 bg-gray-900 border border-gray-800 rounded-lg p-3">
+          <p class="text-sm font-semibold mb-2">Detection Preview</p>
+          <img src="${escapeHtml(details.preview_stream_url)}" alt="Processed detection preview" class="w-full rounded-lg bg-black" />
+          ${details.preview_video_url ? `
+            <a href="${escapeHtml(details.preview_video_url)}" target="_blank" class="inline-block mt-3 px-4 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm font-semibold">
+              Open Processed Video File
+            </a>
+          ` : ''}
+        </div>
+      ` : '';
+
+      reportContainer.innerHTML = `
+        <h2 class="text-lg font-semibold mb-3">Video Detection Report</h2>
+        ${previewBlock}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+          <div><span class="text-gray-400">User:</span> ${escapeHtml(details.username)}</div>
+          <div><span class="text-gray-400">Role:</span> ${escapeHtml(details.role)}</div>
+          <div><span class="text-gray-400">Source:</span> ${escapeHtml(details.source_filename)}</div>
+          <div><span class="text-gray-400">Time:</span> ${escapeHtml(details.created_at)}</div>
+          <div><span class="text-gray-400">Status:</span> ${escapeHtml(details.status)}</div>
+          <div><span class="text-gray-400">Total Detections:</span> ${escapeHtml(details.detection_count)}</div>
+          <div><span class="text-gray-400">Frames Processed:</span> ${escapeHtml(details.frames_processed)}</div>
+          <div><span class="text-gray-400">Frames With Detections:</span> ${escapeHtml(details.frames_with_detections)}</div>
+        </div>
+        <div class="mt-4">
+          <p class="text-sm font-semibold mb-2">Detected Objects Summary</p>
+          ${detections ? `<ul class="space-y-2">${detections}</ul>` : '<p class="text-sm text-gray-400">No weapon objects detected.</p>'}
+        </div>
+        ${(details.chunk_summaries || []).length ? `
+          <div class="mt-4">
+            <p class="text-sm font-semibold mb-2">15-Second Processing Chunks</p>
+            <div class="space-y-2">${chunks}</div>
+          </div>
+        ` : ''}
+        ${details.history_id ? `
+          <a href="/user/report/${encodeURIComponent(details.history_id)}/download" class="inline-block mt-4 px-4 py-2 rounded bg-green-600 hover:bg-green-500 text-sm font-semibold">
+            Download PDF Report
+          </a>
+        ` : ''}
+      `;
+      reportContainer.classList.remove('hidden');
+    }
+
+    async function pollJob(statusUrl) {
+      if (currentStatusTimer) {
+        clearInterval(currentStatusTimer);
+      }
+
+      currentStatusTimer = setInterval(async () => {
+        try {
+          const response = await fetch(statusUrl, { headers: { 'Accept': 'application/json' } });
+          const payload = await response.json();
+          if (!response.ok || payload.success === false) {
+            throw new Error(payload.error || 'Unable to fetch video job status.');
+          }
+
+          const progress = Math.round((payload.progress || 0) * 100);
+          processingStatusText.textContent = `Processing frames: ${payload.frames_processed || 0} processed, ${payload.frames_with_detections || 0} with detections, ${progress}% complete.`;
+
+          if (payload.status === 'completed' && payload.report_details) {
+            clearInterval(currentStatusTimer);
+            currentStatusTimer = null;
+            processingStatus.classList.add('hidden');
+            livePreviewCard.classList.add('hidden');
+            renderReport(payload.report_details);
+            uploadButton.disabled = false;
+            uploadButton.textContent = 'Upload';
+          } else if (payload.status === 'failed') {
+            clearInterval(currentStatusTimer);
+            currentStatusTimer = null;
+            processingStatus.classList.add('hidden');
+            livePreviewCard.classList.add('hidden');
+            setError('Video detection is currently unavailable.', payload.error || '');
+            uploadButton.disabled = false;
+            uploadButton.textContent = 'Upload';
+          }
+        } catch (error) {
+          clearInterval(currentStatusTimer);
+          currentStatusTimer = null;
+          processingStatus.classList.add('hidden');
+          livePreviewCard.classList.add('hidden');
+          setError('Video detection is currently unavailable.', error.message || '');
+          uploadButton.disabled = false;
+          uploadButton.textContent = 'Upload';
+        }
+      }, 1200);
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!validateForm()) {
+        return;
+      }
+
+      clearError();
+      reportContainer.classList.add('hidden');
+      processingStatus.classList.remove('hidden');
+      livePreviewCard.classList.remove('hidden');
+      processingStatusText.textContent = 'Uploading video and starting live preview.';
+      uploadButton.disabled = true;
+      uploadButton.textContent = 'Processing...';
+
+      const formData = new FormData(form);
+
+      try {
+        const response = await fetch(form.action, {
+          method: 'POST',
+          body: formData,
+          headers: { 'Accept': 'application/json' }
+        });
+        const payload = await response.json();
+        if (!response.ok || payload.success === false) {
+          throw new Error(payload.details || payload.error || 'Unable to start video detection.');
+        }
+
+        livePreviewImage.src = `${payload.stream_url}?t=${Date.now()}`;
+        processingStatusText.textContent = 'Live preview started. Detecting video frame by frame.';
+        pollJob(payload.status_url);
+      } catch (error) {
+        processingStatus.classList.add('hidden');
+        livePreviewCard.classList.add('hidden');
+        setError('Video detection is currently unavailable.', error.message || '');
+        uploadButton.disabled = false;
+        uploadButton.textContent = 'Upload';
+      }
+    });
   </script>
 </body>
 </html>

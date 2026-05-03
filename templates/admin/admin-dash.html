@@ -28,6 +28,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body class="bg-brand-bg text-gray-100 font-sans min-h-screen">
+    <audio id="alert-audio" loop preload="auto">
+        <source src="/mixkit-urgent-simple-tone-loop-2976.wav" type="audio/wav">
+    </audio>
     <div class="min-h-screen flex">
         <aside class="w-64 bg-brand-bg border-r border-brand-border hidden md:flex md:flex-col">
             <div class="h-16 flex items-center px-6 border-b border-brand-border">
@@ -70,6 +73,20 @@
                 <h1 class="text-2xl font-bold text-white mb-1">Welcome, {{ admin_username }}</h1>
                 <p class="text-sm text-gray-400 mb-6">You are logged in successfully.</p>
 
+                <div id="global-banner" class="hidden mb-6 rounded-2xl border border-red-400/40 bg-red-500/15 p-4">
+                    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                        <div>
+                            <p class="text-xs uppercase tracking-[0.2em] text-red-200">Live Admin Alert</p>
+                            <h2 class="text-xl font-bold text-white">New detections are waiting for admin review</h2>
+                            <p class="text-sm text-red-100/90">Audio will continue until the queue is reviewed, forwarded, or closed.</p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xs text-red-200">Pending Review</p>
+                            <p id="banner-count" class="text-3xl font-bold text-white">0</p>
+                        </div>
+                    </div>
+                </div>
+
                 {% with messages = get_flashed_messages(with_categories=true) %}
                     {% if messages %}
                         <div class="mb-6 space-y-2">
@@ -86,17 +103,33 @@
                         <p class="text-2xl font-bold text-green-400">Online</p>
                     </div>
                     <div class="bg-brand-card rounded-xl border border-brand-border p-4">
-                        <p class="text-xs text-gray-400">Model</p>
-                        <p class="text-2xl font-bold text-white">YOLOv8</p>
+                        <p class="text-xs text-gray-400">New Alerts</p>
+                        <p id="metric-active" class="text-2xl font-bold text-red-400">{{ total_alerts }}</p>
                     </div>
                     <div class="bg-brand-card rounded-xl border border-brand-border p-4">
-                        <p class="text-xs text-gray-400">Primary Task</p>
-                        <p class="text-2xl font-bold text-white">Detection</p>
+                        <p class="text-xs text-gray-400">Critical Alerts</p>
+                        <p id="metric-critical" class="text-2xl font-bold text-orange-400">{{ critical_alerts }}</p>
                     </div>
                     <div class="bg-brand-card rounded-xl border border-brand-border p-4">
-                        <p class="text-xs text-gray-400">Mode</p>
-                        <p class="text-2xl font-bold text-white">Live</p>
+                        <p class="text-xs text-gray-400">Workflow</p>
+                        <p class="text-2xl font-bold text-white">Admin Review</p>
                     </div>
+                </div>
+
+                <div class="bg-brand-card rounded-xl border border-brand-border p-5 mb-6">
+                    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+                        <div>
+                            <h3 class="text-base font-bold text-white">Admin Alert Review Queue</h3>
+                            <p class="text-sm text-gray-400">Detections stay here first. Review them, then forward confirmed incidents to police.</p>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <button id="audio-toggle" type="button" class="rounded-lg border border-brand-border px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-brand-hover">
+                                Mute Alert
+                            </button>
+                            <div id="stream-status" class="text-xs text-gray-500">Connecting to live stream...</div>
+                        </div>
+                    </div>
+                    <div id="admin-incident-list" class="space-y-4"></div>
                 </div>
 
                 <div class="bg-brand-card rounded-xl border border-brand-border p-5">
@@ -136,5 +169,139 @@
             </div>
         </main>
     </div>
+    <script>
+        const initialAlerts = {{ alerts|tojson }};
+        const adminIncidentList = document.getElementById('admin-incident-list');
+        const metricActive = document.getElementById('metric-active');
+        const metricCritical = document.getElementById('metric-critical');
+        const banner = document.getElementById('global-banner');
+        const bannerCount = document.getElementById('banner-count');
+        const streamStatus = document.getElementById('stream-status');
+        const alertAudio = document.getElementById('alert-audio');
+        const audioToggle = document.getElementById('audio-toggle');
+        let audioMuted = false;
+
+        function syncAudioButton() {
+            audioToggle.textContent = audioMuted ? 'Unmute Alert' : 'Mute Alert';
+            audioToggle.classList.toggle('bg-brand-hover', audioMuted);
+        }
+
+        audioToggle.addEventListener('click', () => {
+            audioMuted = !audioMuted;
+            if (audioMuted) {
+                alertAudio.pause();
+                alertAudio.currentTime = 0;
+            }
+            syncAudioButton();
+        });
+
+        syncAudioButton();
+
+        function renderAdminAlerts(items) {
+            metricActive.textContent = String(items.length);
+            metricCritical.textContent = String(items.filter((item) => Number(item.confidence || 0) >= 90).length);
+            bannerCount.textContent = String(items.length);
+            banner.classList.toggle('hidden', items.length === 0);
+            adminIncidentList.innerHTML = '';
+
+            if (items.length && !audioMuted) {
+                alertAudio.play().catch(() => {});
+            } else {
+                alertAudio.pause();
+                alertAudio.currentTime = 0;
+            }
+
+            if (!items.length) {
+                adminIncidentList.innerHTML = '<p class="text-sm text-gray-400">No incidents waiting for admin review.</p>';
+                return;
+            }
+
+            items.forEach((item) => {
+                const evidence = (item.evidence_frames || []).map((frame) => `
+                  <a href="${frame.frame_path}" target="_blank" class="block">
+                    <img src="${frame.frame_path}" alt="Evidence frame" class="h-20 w-full rounded-lg object-cover border border-brand-border">
+                  </a>
+                `).join('');
+
+                const timeline = (item.timeline || []).slice(-3).reverse().map((entry) => `
+                  <div class="text-xs text-gray-400">${entry.time || ''} | ${entry.status || ''} | ${entry.note || ''}</div>
+                `).join('');
+
+                const node = document.createElement('article');
+                node.className = 'rounded-xl bg-brand-bg border border-brand-border p-4';
+                node.innerHTML = `
+                  <div class="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
+                    <div class="flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs uppercase tracking-[0.2em] text-red-300">${item.external_id || 'INCIDENT'}</span>
+                        <span class="text-xs px-2 py-1 rounded-full bg-yellow-500/10 border border-yellow-500/30 text-yellow-300">${item.response_status || 'pending'}</span>
+                      </div>
+                      <h4 class="text-xl font-bold text-white mt-2">${item.weapon_type || 'Unknown object'} <span class="text-red-300">${Number(item.confidence || 0).toFixed(2)}%</span></h4>
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm mt-3 text-gray-300">
+                        <p><span class="text-gray-500">Camera ID:</span> ${item.camera_id || 'N/A'}</p>
+                        <p><span class="text-gray-500">Location:</span> ${item.camera_location || item.location || 'N/A'}</p>
+                        <p><span class="text-gray-500">Zone:</span> ${item.zone_name || 'N/A'}</p>
+                        <p><span class="text-gray-500">Detected:</span> ${item.timestamp || ''}</p>
+                        <p><span class="text-gray-500">Evidence Frames:</span> ${item.evidence_count || 0}</p>
+                        <p><span class="text-gray-500">Source:</span> ${item.source || 'unknown'}</p>
+                      </div>
+                      <div class="mt-4">
+                        <p class="text-sm font-semibold text-white mb-2">Latest Timeline</p>
+                        <div class="space-y-1">${timeline || '<div class="text-xs text-gray-500">No timeline entries yet.</div>'}</div>
+                      </div>
+                    </div>
+                    <div class="xl:w-72">
+                      <div class="grid grid-cols-2 gap-2">${evidence || '<div class="col-span-2 text-xs text-gray-500">Evidence is being collected.</div>'}</div>
+                      <div class="grid grid-cols-2 gap-2 mt-4">
+                        <button data-action="acknowledge" data-id="${item.id}" class="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold">Mark Reviewed</button>
+                        <button data-action="forward" data-id="${item.id}" class="rounded-lg bg-red-600 hover:bg-red-500 px-3 py-2 text-sm font-semibold">Send to Police</button>
+                        <button data-action="resolve" data-id="${item.id}" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-sm font-semibold">Close Alert</button>
+                        <a href="${item.report_view_url}" target="_blank" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-center text-sm font-semibold">View PDF</a>
+                      </div>
+                    </div>
+                  </div>
+                `;
+                adminIncidentList.appendChild(node);
+            });
+        }
+
+        async function refreshAdminAlerts() {
+            const response = await fetch('/api/alerts', { credentials: 'include' });
+            if (!response.ok) return;
+            const alerts = await response.json().catch(() => []);
+            renderAdminAlerts(Array.isArray(alerts) ? alerts : []);
+        }
+
+        async function updateAdminIncident(id, action) {
+            const response = await fetch(`/api/alerts/${id}/${action}`, {
+                method: 'POST',
+                credentials: 'include'
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.success === false) {
+                alert(data.error || 'Unable to update incident.');
+                return;
+            }
+            await refreshAdminAlerts();
+        }
+
+        adminIncidentList.addEventListener('click', (event) => {
+            const button = event.target.closest('button[data-action]');
+            if (!button) return;
+            updateAdminIncident(button.dataset.id, button.dataset.action);
+        });
+
+        renderAdminAlerts(initialAlerts);
+
+        const source = new EventSource('/api/alerts/stream');
+        source.addEventListener('alerts', (event) => {
+            const payload = JSON.parse(event.data);
+            streamStatus.textContent = `Live stream connected at ${payload.generated_at}`;
+            renderAdminAlerts(payload.alerts || []);
+        });
+        source.addEventListener('error', () => {
+            streamStatus.textContent = 'Live stream reconnecting...';
+        });
+    </script>
 </body>
 </html>
